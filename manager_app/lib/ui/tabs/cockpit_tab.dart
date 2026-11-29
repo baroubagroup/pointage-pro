@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class CockpitTab extends StatefulWidget {
   final List<Map<String, dynamic>> sites;
@@ -61,6 +62,9 @@ class _CockpitTabState extends State<CockpitTab> {
       if (_statusFilter == 'ALL') return true;
       return l['status'] == _statusFilter;
     }).toList();
+
+    final presentEmpIds = scopedLogs.map((l) => l['employee_id']?.toString() ?? '').toSet();
+    final absentEmployees = scopedEmployees.where((e) => !presentEmpIds.contains(e['id']?.toString())).toList();
 
     final totalFraud = (widget.fraudSummary['total_events'] as int?) ?? 0;
     final criticalFraud = (widget.fraudSummary['critical_count'] as int?) ?? 0;
@@ -304,13 +308,30 @@ class _CockpitTabState extends State<CockpitTab> {
               _filterChip('LATE', 'Retards ($lateCount)', const Color(0xFFD97706)),
               const SizedBox(width: 6),
               _filterChip('ALERT', 'Alertes ($alertCount)', const Color(0xFFE11D48)),
+              const SizedBox(width: 6),
+              _filterChip('ABSENT', 'Non pointés (${absentEmployees.length})', const Color(0xFF4F46E5)),
             ],
           ),
         ),
 
         const SizedBox(height: 12),
 
-        if (filteredLogs.isEmpty)
+        if (_statusFilter == 'ABSENT') ...[
+          if (absentEmployees.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), border: Border.all(color: const Color(0xFFE2E8F0))),
+              child: const Column(
+                children: [
+                  Icon(Icons.check_circle_rounded, color: Color(0xFF059669), size: 34),
+                  SizedBox(height: 8),
+                  Text('Tout le personnel a pointé sur cette période !', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                ],
+              ),
+            )
+          else
+            ...absentEmployees.map((emp) => _buildAbsentCard(emp)),
+        ] else if (filteredLogs.isEmpty)
           Container(
             padding: const EdgeInsets.all(28),
             decoration: BoxDecoration(
@@ -411,6 +432,55 @@ class _CockpitTabState extends State<CockpitTab> {
             fontWeight: FontWeight.w800,
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildAbsentCard(Map<String, dynamic> emp) {
+    final name = emp['full_name']?.toString() ?? 'Collaborateur';
+    final mat = emp['employee_matricule']?.toString() ?? 'N/A';
+    final phone = emp['phone']?.toString() ?? '';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 9),
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: const Color(0xFFE0E7FF))),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(color: const Color(0xFFEEF2FF), borderRadius: BorderRadius.circular(14)),
+            child: Center(
+              child: Text(name.isNotEmpty ? name[0].toUpperCase() : 'C', style: const TextStyle(color: Color(0xFF4338CA), fontWeight: FontWeight.w900, fontSize: 15)),
+            ),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name, style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w800, fontSize: 13)),
+                Text('$mat • Pas encore pointé', style: const TextStyle(color: Color(0xFF64748B), fontSize: 11)),
+              ],
+            ),
+          ),
+          if (phone.isNotEmpty)
+            IconButton(
+              onPressed: () => launchUrl(Uri.parse('tel:$phone')),
+              icon: const Icon(Icons.phone_rounded, color: Color(0xFF1D4ED8), size: 19),
+            ),
+          IconButton(
+            onPressed: () {
+              final clean = phone.replaceAll(RegExp(r'[^0-9]'), '');
+              final msg = 'Bonjour $name, merci de valider votre pointage dès que possible sur Watillo.';
+              final url = clean.length >= 6
+                  ? Uri.parse('https://wa.me/$clean?text=${Uri.encodeComponent(msg)}')
+                  : Uri.parse('https://wa.me/?text=${Uri.encodeComponent(msg)}');
+              launchUrl(url, mode: LaunchMode.externalApplication);
+            },
+            icon: const Icon(Icons.chat_rounded, color: Color(0xFF059669), size: 19),
+          ),
+        ],
       ),
     );
   }

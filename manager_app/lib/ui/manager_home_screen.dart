@@ -1,14 +1,14 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../services/manager_api_service.dart';
 import 'manager_login_screen.dart';
 import 'manager_qr_pdf_helper.dart';
+import 'releves_rh_drawer.dart';
 import 'tabs/arbitrage_tab.dart';
 import 'tabs/cockpit_tab.dart';
 import 'tabs/couloirs_tab.dart';
@@ -94,7 +94,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
         _loading = false;
         _refreshing = false;
       });
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() {
           _loading = false;
@@ -119,6 +119,42 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
   Map<String, dynamic> get _secConfig =>
       _org?['security_config'] is Map ? Map<String, dynamic>.from(_org!['security_config']) : {};
 
+  Map<String, dynamic> get _scheduleOverridesMap =>
+      _secConfig['schedule_day_overrides'] is Map ? Map<String, dynamic>.from(_secConfig['schedule_day_overrides']) : {};
+
+  Widget _buildOrgBrandAvatar(double size) {
+    final rawLogo = _secConfig['org_logo']?.toString();
+    if (rawLogo != null && rawLogo.startsWith('data:image')) {
+      try {
+        final bytes = base64Decode(rawLogo.split(',').last);
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(11),
+          child: Image.memory(bytes, width: size, height: size, fit: BoxFit.cover),
+        );
+      } catch (_) {}
+    }
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F172A),
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: const Color(0xFFFBBF24).withValues(alpha: 0.4)),
+      ),
+      child: Center(child: WatilloLogoMark(size: size * 0.65)),
+    );
+  }
+
+  Future<void> _openRelevesDrawer() async {
+    await RelevesRhDrawer.show(
+      context,
+      session: _session,
+      employees: _employees,
+      schedules: _schedules,
+      scheduleOverridesMap: _scheduleOverridesMap,
+    );
+  }
+
   Future<void> _openBroadcastModal() async {
     final msgCtrl = TextEditingController();
     bool sending = false;
@@ -137,11 +173,11 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Diffuser Annonce Push (FCM)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+                  const Text('Diffuser une Alerte Push (FCM)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
                   IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded, color: Color(0xFF1D4ED8))),
                 ],
               ),
-              const Text('Apparaît instantanément sur tous les smartphones de l\'entreprise.', style: TextStyle(color: Color(0xFF64748B), fontSize: 11.5)),
+              const Text('Apparaît instantanément sur tous les téléphones des collaborateurs (même écran verrouillé).', style: TextStyle(color: Color(0xFF64748B), fontSize: 11.5)),
               const SizedBox(height: 12),
               TextField(
                 controller: msgCtrl,
@@ -204,7 +240,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) => DraggableScrollableSheet(
-          initialChildSize: 0.78,
+          initialChildSize: 0.82,
           maxChildSize: 0.94,
           minChildSize: 0.45,
           expand: false,
@@ -215,30 +251,34 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Règles Anti-Triche & Suspicions', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+                  const Text('Règles Anti-Triche & Sécurité', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
                   IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded, color: Color(0xFF1D4ED8))),
                 ],
               ),
               SwitchListTile(
-                title: const Text('Biométrie / PIN au pointage', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                title: const Text('Biométrie / Code PIN au pointage', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                subtitle: const Text('Exige Empreinte / Face ID ou PIN à chaque scan', style: TextStyle(fontSize: 11)),
                 value: reqBio,
                 activeThumbColor: const Color(0xFF1D4ED8),
                 onChanged: (v) => setSheet(() => reqBio = v),
               ),
               SwitchListTile(
                 title: const Text('Blocage Mock GPS', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                subtitle: const Text('Refus des fausses localisations GPS', style: TextStyle(fontSize: 11)),
                 value: blockMock,
                 activeThumbColor: const Color(0xFF1D4ED8),
                 onChanged: (v) => setSheet(() => blockMock = v),
               ),
               SwitchListTile(
                 title: const Text('Liaison 1 Téléphone / Salarié', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                subtitle: const Text('Empêche de pointer pour autrui', style: TextStyle(fontSize: 11)),
                 value: devBind,
                 activeThumbColor: const Color(0xFF1D4ED8),
                 onChanged: (v) => setSheet(() => devBind = v),
               ),
               SwitchListTile(
                 title: const Text('Wi-Fi Obligatoire en Box', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                subtitle: const Text('Exige la présence d\'un Wi-Fi autorisé', style: TextStyle(fontSize: 11)),
                 value: wifiReq,
                 activeThumbColor: const Color(0xFF1D4ED8),
                 onChanged: (v) => setSheet(() => wifiReq = v),
@@ -261,11 +301,20 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                           auditEvent: 'SECURITY_MATRIX_UPDATED',
                         );
                         if (ctx.mounted) Navigator.pop(ctx);
-                        _toast('✓ Règles anti-triche synchronisées !');
+                        _toast('✓ Règles anti-triche appliquées en direct !');
                         await _loadData();
                       },
                 style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white),
-                child: Text(saving ? 'Application...' : 'Appliquer les Règles', style: const TextStyle(fontWeight: FontWeight.w800)),
+                child: Text(saving ? 'Application...' : 'Appliquer les Règles de Sécurité', style: const TextStyle(fontWeight: FontWeight.w800)),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _openAuditDrawer();
+                },
+                icon: const Icon(Icons.radar_rounded, size: 16, color: Color(0xFF7C3AED)),
+                label: const Text('Consulter le Journal d\'Audit Inviolable', style: TextStyle(color: Color(0xFF7C3AED), fontWeight: FontWeight.w800, fontSize: 12)),
               ),
               const Divider(height: 26),
               Row(
@@ -330,7 +379,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.78,
+        initialChildSize: 0.82,
         maxChildSize: 0.94,
         minChildSize: 0.45,
         expand: false,
@@ -350,7 +399,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
             else
               ..._auditLogs.map((a) {
                 final sev = a['severity']?.toString() ?? 'INFO';
-                final hash = (a['entry_hash']?.toString() ?? '').padRight(12).substring(0, 12);
+                final hash = (a['entry_hash']?.toString() ?? '').padRight(14).substring(0, 14);
                 final dt = DateTime.tryParse(a['created_at']?.toString() ?? '')?.toLocal();
                 return Container(
                   margin: const EdgeInsets.only(bottom: 8),
@@ -362,7 +411,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(a['event_type']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12)),
+                          Expanded(child: Text(a['event_type']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
                           Text(sev, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: sev == 'CRITICAL' ? const Color(0xFFE11D48) : const Color(0xFF1D4ED8))),
                         ],
                       ),
@@ -381,11 +430,204 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
     );
   }
 
+  String? _codeRegenCooldownRemaining() {
+    final lastIso = _secConfig['last_code_regenerated_at']?.toString();
+    if (lastIso == null || lastIso.isEmpty) return null;
+    final last = DateTime.tryParse(lastIso);
+    if (last == null) return null;
+    const cooldown = Duration(hours: 24);
+    final elapsed = DateTime.now().toUtc().difference(last.toUtc());
+    if (elapsed >= cooldown) return null;
+    final rem = cooldown - elapsed;
+    final h = rem.inHours;
+    final m = rem.inMinutes % 60;
+    return '${h}h ${m.toString().padLeft(2, '0')}m';
+  }
+
   Future<void> _openFlashKitModal() async {
-    final flashUrl = ManagerQrPdfHelper.buildOrgFlashJoinUrl(apiBaseUrl: _api.apiBaseUrl, orgCode: _session.orgCode);
+    bool showRegenConfirm = false;
+    bool regenerating = false;
+
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final flashUrl = ManagerQrPdfHelper.buildOrgFlashJoinUrl(apiBaseUrl: _api.apiBaseUrl, orgCode: _session.orgCode);
+          final cooldownRem = _codeRegenCooldownRemaining();
+
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Kit d\'Enrôlement Flash & Admission', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+                      IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded, color: Color(0xFF1D4ED8))),
+                    ],
+                  ),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFBFDBFE))),
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('CODE CANONIQUE UNIQUE', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF1D4ED8))),
+                            if (cooldownRem != null)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(12)),
+                                child: Text('⏳ Limite : $cooldownRem', style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF92400E))),
+                              )
+                            else
+                              InkWell(
+                                onTap: () => setSheet(() => showRegenConfirm = !showRegenConfirm),
+                                child: const Text('↻ Régénérer code', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF1D4ED8))),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFBFDBFE))),
+                                child: Text(_session.orgCode, style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w900, fontSize: 13)),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            IconButton(
+                              onPressed: () {
+                                Clipboard.setData(ClipboardData(text: _session.orgCode));
+                                _toast('Code canonique copié !');
+                              },
+                              icon: const Icon(Icons.copy_rounded, color: Color(0xFF1D4ED8)),
+                            ),
+                          ],
+                        ),
+                        if (showRegenConfirm) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(color: const Color(0xFFFFFBEB), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFFCD34D))),
+                            child: Column(
+                              children: [
+                                Text(
+                                  'Attention : régénérer ce code désactivera immédiatement "${_session.orgCode}" sur toutes les anciennes affiches (limite 1× / 24h).',
+                                  style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF78350F)),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: OutlinedButton(
+                                        onPressed: () => setSheet(() => showRegenConfirm = false),
+                                        child: const Text('Annuler', style: TextStyle(fontSize: 11)),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: ElevatedButton(
+                                        onPressed: regenerating
+                                            ? null
+                                            : () async {
+                                                setSheet(() => regenerating = true);
+                                                final newCode = ManagerApiService.generateCanonicalOrgCode(_session.orgName);
+                                                await _api.updateSecurityConfig(
+                                                  orgId: _session.orgId,
+                                                  newOrgCode: newCode,
+                                                  securityConfig: {
+                                                    ..._secConfig,
+                                                    'last_code_regenerated_at': DateTime.now().toUtc().toIso8601String(),
+                                                  },
+                                                  auditEvent: 'ORG_CANONICAL_CODE_GENERATED',
+                                                );
+                                                _session = ManagerSession(
+                                                  orgId: _session.orgId,
+                                                  orgName: _session.orgName,
+                                                  orgCode: newCode,
+                                                  managerName: _session.managerName,
+                                                );
+                                                await _api.saveSession(_session);
+                                                setSheet(() {
+                                                  showRegenConfirm = false;
+                                                  regenerating = false;
+                                                });
+                                                _toast('✓ Nouveau Code Canonique : $newCode');
+                                                await _loadData();
+                                              },
+                                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFE11D48), foregroundColor: Colors.white),
+                                        child: const Text('Confirmer', style: TextStyle(fontSize: 11)),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: const Color(0xFFCBD5E1))),
+                    child: QrImageView(data: flashUrl, size: 175),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(flashUrl, textAlign: TextAlign.center, style: const TextStyle(fontFamily: 'monospace', fontSize: 10, color: Color(0xFF64748B))),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            final msg =
+                                'Bonjour l\'équipe ${_session.orgName} !\n\nRejoignez Watillo sur votre téléphone :\n1. Ouvrez : $flashUrl\n2. Code Entreprise : ${_session.orgCode}';
+                            launchUrl(Uri.parse('https://wa.me/?text=${Uri.encodeComponent(msg)}'), mode: LaunchMode.externalApplication);
+                          },
+                          icon: const Icon(Icons.chat_rounded, size: 16, color: Color(0xFF059669)),
+                          label: const Text('WhatsApp'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: () => ManagerQrPdfHelper.shareA4PosterPdf(
+                            context: context,
+                            orgName: _session.orgName,
+                            orgCode: _session.orgCode,
+                            qrPayload: flashUrl,
+                          ),
+                          icon: const Icon(Icons.picture_as_pdf_rounded, size: 16),
+                          label: const Text('Affiche A4 PDF'),
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openSmartphoneQrModal() async {
+    final apkUrl = '${_api.apiBaseUrl}/apk';
+    await showModalBottomSheet(
+      context: context,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) => Padding(
@@ -393,94 +635,17 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('Kit Enrôlement Flash Entreprise', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 4),
-            Text('Code Canonique : ${_session.orgCode}', style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w800, color: Color(0xFF1D4ED8))),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: const Color(0xFFCBD5E1))),
-              child: QrImageView(data: flashUrl, size: 190),
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: flashUrl));
-                      _toast('Lien Flash copié !');
-                    },
-                    icon: const Icon(Icons.copy_rounded, size: 16),
-                    label: const Text('Copier Lien'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: () => ManagerQrPdfHelper.shareA4PosterPdf(
-                      context: context,
-                      orgName: _session.orgName,
-                      orgCode: _session.orgCode,
-                      qrPayload: flashUrl,
-                    ),
-                    icon: const Icon(Icons.picture_as_pdf_rounded, size: 16),
-                    label: const Text('Affiche A4 PDF'),
-                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _openRelevesDrawer() async {
-    Future<void> exportCsv() async {
-      final buf = StringBuffer('Collaborateur;Matricule;Type;Statut;Distance_m;Horodatage_Local\n');
-      for (final l in _logs) {
-        final emp = l['pointage_employees'] as Map<String, dynamic>?;
-        final dt = DateTime.tryParse(l['recorded_at_utc']?.toString() ?? '')?.toLocal();
-        buf.writeln(
-          '${emp?['full_name'] ?? ''};${emp?['employee_matricule'] ?? ''};${l['punch_type'] ?? ''};${l['status'] ?? ''};${l['distance_to_site_meters'] ?? 0};${dt?.toIso8601String() ?? ''}',
-        );
-      }
-      final dir = await getTemporaryDirectory();
-      final f = File('${dir.path}/Releve_Watillo_${_session.orgCode}.csv');
-      await f.writeAsString(buf.toString());
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(f.path)],
-          text: 'Relevé des pointages Watillo (${_session.orgName})',
-        ),
-      );
-    }
-
-    await showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Relevés & Exports de Présence', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
-            const SizedBox(height: 6),
-            Text('${_logs.length} pointage(s) sur la plage sélectionnée.', style: const TextStyle(color: Color(0xFF64748B), fontSize: 12)),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              height: 46,
-              child: ElevatedButton.icon(
-                onPressed: exportCsv,
-                icon: const Icon(Icons.download_rounded),
-                label: const Text('Exporter en CSV / Excel', style: TextStyle(fontWeight: FontWeight.w800)),
-                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
-              ),
+            const Text('Installer Watillo sur un autre Smartphone', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+            const SizedBox(height: 12),
+            QrImageView(data: apkUrl, size: 170),
+            const SizedBox(height: 10),
+            Text(apkUrl, style: const TextStyle(fontFamily: 'monospace', fontSize: 11, color: Color(0xFF1D4ED8))),
+            const SizedBox(height: 12),
+            ElevatedButton.icon(
+              onPressed: () => launchUrl(Uri.parse(apkUrl), mode: LaunchMode.externalApplication),
+              icon: const Icon(Icons.open_in_new_rounded, size: 16),
+              label: const Text('Ouvrir Page APK'),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white),
             ),
           ],
         ),
@@ -529,16 +694,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                           ),
                         ),
                         const SizedBox(width: 9),
-                        Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF0F172A),
-                            borderRadius: BorderRadius.circular(11),
-                            border: Border.all(color: const Color(0xFFFBBF24).withValues(alpha: 0.4)),
-                          ),
-                          child: const Center(child: WatilloLogoMark(size: 22)),
-                        ),
+                        _buildOrgBrandAvatar(34),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Column(
@@ -660,6 +816,8 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                         'plannings' => CouloirsTab(
                             session: _session,
                             schedules: _schedules,
+                            orgSecurityConfig: _secConfig,
+                            scheduleOverridesMap: _scheduleOverridesMap,
                             onRefresh: () => _loadData(),
                             onToast: _toast,
                           ),
@@ -675,6 +833,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                             onOpenSecurityDrawer: _openSecurityDrawer,
                             onOpenAuditDrawer: _openAuditDrawer,
                             onOpenFlashKit: _openFlashKitModal,
+                            onOpenSmartphoneQrModal: _openSmartphoneQrModal,
                             onRefresh: () => _loadData(),
                             onToast: _toast,
                           ),
@@ -771,80 +930,148 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
     return Drawer(
       backgroundColor: Colors.white,
       child: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
+        child: Column(
           children: [
-            Row(
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(color: const Color(0xFF0F172A), borderRadius: BorderRadius.circular(14)),
-                  child: const Center(child: WatilloLogoMark(size: 26)),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(_session.orgName, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5)),
-                      const Text('Compte Direction', style: TextStyle(color: Color(0xFF059669), fontSize: 11, fontWeight: FontWeight.w700)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFBFDBFE))),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(16),
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('CODE ENTREPRISE', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Color(0xFF1D4ED8))),
-                      Text(_session.orgCode, style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w900, fontSize: 13)),
+                      Row(
+                        children: [
+                          _buildOrgBrandAvatar(38),
+                          const SizedBox(width: 10),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(_session.orgName, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5)),
+                              const Text('Compte Direction', style: TextStyle(color: Color(0xFF059669), fontSize: 11, fontWeight: FontWeight.w700)),
+                            ],
+                          ),
+                        ],
+                      ),
+                      InkWell(
+                        onTap: () => Navigator.pop(context),
+                        borderRadius: BorderRadius.circular(14),
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(color: const Color(0xFF1D4ED8), borderRadius: BorderRadius.circular(12)),
+                          child: const Icon(Icons.close_rounded, color: Colors.white, size: 17),
+                        ),
+                      ),
                     ],
                   ),
-                  TextButton(
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: _session.orgCode));
-                      _toast('Code copié !');
-                    },
-                    child: const Text('Copier'),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFBFDBFE))),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('CODE ENTREPRISE', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: Color(0xFF1D4ED8))),
+                            Text(_session.orgCode, style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w900, fontSize: 13)),
+                          ],
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: _session.orgCode));
+                            _toast('Code copié !');
+                          },
+                          child: const Text('Copier'),
+                        ),
+                      ],
+                    ),
                   ),
+                  const SizedBox(height: 14),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Text('MODULES OPÉRATIONNELS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8))),
+                  ),
+                  _drawerTabTile('cockpit', 'Cockpit Supervision', Icons.show_chart_rounded, const Color(0xFF059669)),
+                  _drawerTabTile('sites', 'Sites & Géofencing (${_sites.length})', Icons.apartment_rounded, const Color(0xFF2563EB)),
+                  _drawerTabTile('equipe', 'Personnel & Enrôlement (${_employees.length})', Icons.people_alt_rounded, const Color(0xFF4F46E5)),
+                  _drawerTabTile('plannings', 'Couloirs Horaires (${_schedules.length})', Icons.calendar_month_rounded, const Color(0xFFD97706)),
+                  _drawerTabTile('justifs', 'Retards & Arbitrage', Icons.check_circle_outline_rounded, const Color(0xFFE11D48), badge: pendingCount),
+                  const Divider(height: 22),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Text('OUTILS & RAPPORTS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF94A3B8))),
+                  ),
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.table_chart_rounded, color: Color(0xFF059669), size: 20),
+                    title: const Text('Relevés & Synthèse RH', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                    onTap: () {
+                      Navigator.pop(context);
+                      _openRelevesDrawer();
+                    },
+                  ),
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.shield_outlined, color: Color(0xFF1D4ED8), size: 20),
+                    title: const Text('Sécurité & Règles Anti-Triche', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                    onTap: () {
+                      Navigator.pop(context);
+                      _openSecurityDrawer();
+                    },
+                  ),
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.radar_rounded, color: Color(0xFF7C3AED), size: 20),
+                    title: const Text('Journal d\'Audit Inviolable', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                    onTap: () {
+                      Navigator.pop(context);
+                      _openAuditDrawer();
+                    },
+                  ),
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.send_rounded, color: Color(0xFFD97706), size: 20),
+                    title: const Text('Diffuser une Alerte Push', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                    onTap: () {
+                      Navigator.pop(context);
+                      _openBroadcastModal();
+                    },
+                  ),
+                  _drawerTabTile('parametres', 'Paramètres Entreprise', Icons.settings_rounded, const Color(0xFF1D4ED8)),
                 ],
               ),
             ),
-            const SizedBox(height: 14),
-            _drawerTile('cockpit', 'Cockpit Supervision', Icons.show_chart_rounded, const Color(0xFF059669)),
-            _drawerTile('sites', 'Sites & Géofencing (${_sites.length})', Icons.apartment_rounded, const Color(0xFF2563EB)),
-            _drawerTile('equipe', 'Personnel & Enrôlement (${_employees.length})', Icons.people_alt_rounded, const Color(0xFF4F46E5)),
-            _drawerTile('plannings', 'Couloirs Horaires (${_schedules.length})', Icons.calendar_month_rounded, const Color(0xFFD97706)),
-            _drawerTile('justifs', 'Arbitrage ($pendingCount)', Icons.check_circle_outline_rounded, const Color(0xFFE11D48)),
-            _drawerTile('parametres', 'Paramètres & Identité', Icons.settings_rounded, const Color(0xFF1D4ED8)),
-            const Divider(height: 22),
-            ListTile(
-              leading: const Icon(Icons.shield_outlined, color: Color(0xFF1D4ED8)),
-              title: const Text('Anti-Triche & Suspicions', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-              onTap: () {
-                Navigator.pop(context);
-                _openSecurityDrawer();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.logout_rounded, color: Color(0xFFE11D48)),
-              title: const Text('Changer d\'Entreprise', style: TextStyle(color: Color(0xFFE11D48), fontWeight: FontWeight.w800, fontSize: 13)),
-              onTap: () async {
-                await _api.clearSession();
-                if (!mounted) return;
-                Navigator.of(context).pushAndRemoveUntil(
-                  MaterialPageRoute(builder: (_) => const ManagerLoginScreen()),
-                  (_) => false,
-                );
-              },
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+              decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFFF1F5F9)))),
+              child: Column(
+                children: [
+                  const Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('● WGS84 ±1m Satellite Actif', style: TextStyle(color: Color(0xFF059669), fontSize: 10.5, fontWeight: FontWeight.w800)),
+                      Text('v3.1 Premium', style: TextStyle(color: Color(0xFF94A3B8), fontFamily: 'monospace', fontSize: 10)),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.logout_rounded, color: Color(0xFFE11D48), size: 20),
+                    title: const Text('Déconnexion Gérant', style: TextStyle(color: Color(0xFFE11D48), fontWeight: FontWeight.w800, fontSize: 13)),
+                    onTap: () async {
+                      await _api.clearSession();
+                      if (!mounted) return;
+                      Navigator.of(context).pushAndRemoveUntil(
+                        MaterialPageRoute(builder: (_) => const ManagerLoginScreen()),
+                        (_) => false,
+                      );
+                    },
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -852,14 +1079,22 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
     );
   }
 
-  Widget _drawerTile(String tabId, String label, IconData icon, Color iconColor) {
+  Widget _drawerTabTile(String tabId, String label, IconData icon, Color iconColor, {int badge = 0}) {
     final active = _activeTab == tabId;
     return ListTile(
+      dense: true,
       selected: active,
       selectedTileColor: const Color(0xFF1D4ED8),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       leading: Icon(icon, color: active ? Colors.white : iconColor, size: 20),
       title: Text(label, style: TextStyle(color: active ? Colors.white : const Color(0xFF1E293B), fontWeight: FontWeight.w800, fontSize: 13)),
+      trailing: badge > 0
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: const BoxDecoration(color: Color(0xFFE11D48), shape: BoxShape.circle),
+              child: Text('$badge', style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.w900)),
+            )
+          : null,
       onTap: () {
         setState(() => _activeTab = tabId);
         Navigator.pop(context);

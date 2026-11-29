@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -588,30 +589,55 @@ class ManagerApiService {
     await recordAuditEvent(orgId: orgId, eventType: 'REVERSE_QR_BOUND', details: {'employee_id': employeeId, 'device_id': deviceId});
   }
 
+  Future<List<Map<String, dynamic>>> loadLogsForRange({
+    required String orgId,
+    required DateTime startDate,
+    required DateTime endDate,
+  }) async {
+    final startUtc = DateTime(startDate.year, startDate.month, startDate.day, 0, 0, 0).toUtc().toIso8601String();
+    final endUtc = DateTime(endDate.year, endDate.month, endDate.day, 23, 59, 59).toUtc().toIso8601String();
+    final resp = await http.get(
+      Uri.parse(
+        '$_supabaseUrl/rest/v1/pointage_logs?org_id=eq.$orgId&recorded_at_utc=gte.$startUtc&recorded_at_utc=lte.$endUtc&select=*,pointage_employees(full_name,employee_matricule,phone,device_model),pointage_establishments(name,radius_meters)&order=recorded_at_utc.desc&limit=1000',
+      ),
+      headers: _headers,
+    );
+    if (resp.statusCode == 200) {
+      return List<Map<String, dynamic>>.from(jsonDecode(resp.body));
+    }
+    return [];
+  }
+
   // ==================== COULOIRS HORAIRES ====================
 
-  Future<void> saveSchedule({
+  Future<Map<String, dynamic>?> saveSchedule({
     required String orgId,
     String? scheduleId,
     required String name,
+    required String category,
     required List<int> workingDays,
     required String morningStart,
+    required String morningEnd,
+    required String lunchStart,
+    required String lunchEnd,
+    required String afternoonStart,
     required String afternoonEnd,
-    String? lunchStart,
-    String? lunchEnd,
     required int toleranceMinutes,
+    required double weeklyHours,
   }) async {
     final body = {
       'org_id': orgId,
       'name': name.trim(),
+      'category': category,
       'working_days': workingDays,
       'morning_start': morningStart,
-      'morning_end': lunchStart ?? '12:00',
+      'morning_end': morningEnd,
       'lunch_start': lunchStart,
       'lunch_end': lunchEnd,
-      'afternoon_start': lunchEnd ?? '13:30',
+      'afternoon_start': afternoonStart,
       'afternoon_end': afternoonEnd,
       'tolerance_minutes': toleranceMinutes,
+      'weekly_hours': weeklyHours,
       'is_active': true,
     };
 
@@ -620,9 +646,18 @@ class ManagerApiService {
         : await http.post(Uri.parse('$_supabaseUrl/rest/v1/pointage_schedules'), headers: _headers, body: jsonEncode(body));
 
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      throw Exception('Erreur sauvegarde couloir (${resp.statusCode})');
+      throw Exception('Erreur sauvegarde couloir (${resp.statusCode}) : ${resp.body}');
     }
-    await recordAuditEvent(orgId: orgId, eventType: scheduleId != null ? 'SCHEDULE_UPDATED' : 'SCHEDULE_CREATED', details: {'name': name});
+    await recordAuditEvent(
+      orgId: orgId,
+      eventType: scheduleId != null ? 'SCHEDULE_UPDATED' : 'SCHEDULE_CREATED',
+      details: {'name': name, 'category': category},
+    );
+    final rows = jsonDecode(resp.body);
+    if (rows is List && rows.isNotEmpty) {
+      return Map<String, dynamic>.from(rows.first);
+    }
+    return null;
   }
 
   Future<void> deleteSchedule(String orgId, String scheduleId, String name) async {
@@ -711,5 +746,27 @@ class ManagerApiService {
       throw Exception('Erreur export sauvegarde (${resp.statusCode})');
     }
     return resp.body;
+  }
+
+  static String generateCanonicalOrgCode(String orgName) {
+    const stopWords = {'DE', 'DU', 'DES', 'LE', 'LA', 'LES', 'ET', 'AU', 'AUX', 'OF', 'THE', 'AND', 'SARL', 'SA', 'SAS', 'ONG'};
+    final words = orgName
+        .trim()
+        .replaceAll(RegExp(r'[^a-zA-Z0-9\s]'), '')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty && !stopWords.contains(w.toUpperCase()))
+        .toList();
+    String initials = words.isEmpty
+        ? 'PRO'
+        : (words.length == 1
+            ? words.first.substring(0, words.first.length >= 3 ? 3 : words.first.length).toUpperCase()
+            : words.map((w) => w[0]).join().substring(0, words.length >= 4 ? 4 : words.length).toUpperCase());
+    if (initials.length < 2) {
+      initials = ('${initials}PRO').substring(0, 3);
+    }
+    const charset = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+    final rng = Random.secure();
+    final entropy = List.generate(5, (_) => charset[rng.nextInt(charset.length)]).join();
+    return 'ORG-$entropy-$initials';
   }
 }
