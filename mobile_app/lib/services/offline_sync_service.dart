@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart';
@@ -834,6 +835,7 @@ class OfflineSyncService {
   }
 
   Future<void> syncPendingPunches() async {
+    await flushPendingFraudReports();
     final db = _db ?? await _initDatabase();
     final List<Map<String, dynamic>> pending = await db.query(
       'offline_punches',
@@ -1016,7 +1018,7 @@ class OfflineSyncService {
         filter += "&org_id=eq.$orgId";
       }
       final Uri url = Uri.parse(
-        "$_supabaseUrl/rest/v1/pointage_employees?select=id,full_name,employee_matricule,face_embedding_vector,face_update_count&$filter&order=full_name.asc"
+        "$_supabaseUrl/rest/v1/pointage_employees?select=id,full_name,employee_matricule,face_embedding_vector,face_update_count,schedule_id,pointage_schedules(id,name,category,morning_start,afternoon_end,tolerance_minutes)&$filter&order=full_name.asc"
       );
       final response = await http.get(url, headers: _headers);
       if (response.statusCode == 200) {
@@ -1490,7 +1492,169 @@ class OfflineSyncService {
     }
   }
 
-  /// Remonte un incident de suspicion (barème 3 paliers) vers /api/fraud/report sans bloquer l'UX.
+  Future<bool> _sendFraudLogDirectToSupabase({
+    required String orgId,
+    String? orgCode,
+    required String employeeId,
+    required String employeeName,
+    required String reasonCode,
+    String? deviceId,
+    Map<String, dynamic>? details,
+  }) async {
+    try {
+      const Map<String, int> riskPointsMap = {
+        'MOCK_GPS_DETECTED': 60,
+        'FAKE_GPS_APP_INSTALLED': 70,
+        'ROOT_HOOK_DETECTED': 80,
+        'EMULATOR_DETECTED': 70,
+        'GPS_NETWORK_DIVERGENCE': 65,
+        'GNSS_SPOOF_ANOMALY': 60,
+        'TELEPORT_SPEED_ANOMALY': 65,
+        'MULTI_ACCOUNT_DEVICE_ATTEMPT': 50,
+        'LATE_CHECKOUT_SUSPICION': 35,
+        'FACE_MISMATCH_ASSISTED': 35,
+        'WIFI_BSSID_MISMATCH': 25,
+      };
+      const Map<String, String> riskLabelsMap = {
+        'MOCK_GPS_DETECTED': 'Position GPS simulée (Fake GPS / Mock Location)',
+        'FAKE_GPS_APP_INSTALLED': 'Application Fake GPS / Spoofer détectée sur le téléphone',
+        'ROOT_HOOK_DETECTED': 'Appareil rooté ou module de hook (Magisk/LSPosed/Frida)',
+        'EMULATOR_DETECTED': 'Émulateur Android détecté',
+        'GPS_NETWORK_DIVERGENCE': 'Incohérence majeure GPS satellite vs réseau GSM/Wi-Fi',
+        'GNSS_SPOOF_ANOMALY': 'Anomalie matérielle GNSS (signal synthétique figé)',
+        'TELEPORT_SPEED_ANOMALY': 'Téléportation GPS impossible détectée',
+        'LATE_CHECKOUT_SUSPICION': 'Départ anormalement tardif (> +30 min après fin prévue)',
+        'FACE_MISMATCH_ASSISTED': 'Échec vérification faciale assistée',
+        'WIFI_BSSID_MISMATCH': 'Wi-Fi entreprise requis non détecté',
+      };
+      final int delta = riskPointsMap[reasonCode] ?? 20;
+      final String severity = delta >= 50 ? 'CRITICAL' : 'WARNING';
+      final spooferList = (details?['spoofer_packages'] is List)
+          ? (details!['spoofer_packages'] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+          : (details?['installed_mock_apps'] is List
+              ? (details!['installed_mock_apps'] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+              : const <String>[]);
+      final reasonsList = (details?['reasons'] is List)
+          ? (details!['reasons'] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+          : const <String>[];
+      final String suffix = spooferList.isNotEmpty
+          ? ' [${spooferList.take(2).join(', ')}]'
+          : (reasonsList.isNotEmpty ? ' [${reasonsList.take(2).join(', ')}]' : '');
+      final String enrichedLabel = '${riskLabelsMap[reasonCode] ?? reasonCode}$suffix';
+
+      // Chaîne SHA-256 obligatoire (prev_hash / entry_hash NOT NULL sur pointage_audit_logs)
+      String prevHash = 'GENESIS';
+      try {
+        final latestResp = await http
+            .get(
+              Uri.parse("$_supabaseUrl/rest/v1/pointage_audit_logs?select=entry_hash&order=created_at.desc&limit=1"),
+              headers: _headers,
+            )
+            .timeout(const Duration(seconds: 5));
+        if (latestResp.statusCode == 200) {
+          final rows = jsonDecode(latestResp.body);
+          if (rows is List && rows.isNotEmpty) {
+            final h = rows.first['entry_hash']?.toString();
+            if (h != null && h.isNotEmpty) prevHash = h;
+          }
+        }
+      } catch (_) {}
+
+      final String createdAt = DateTime.now().toUtc().toIso8601String();
+      const String ipAddress = 'Mobile App';
+      const String userAgent = 'Watillo Employé Android';
+      final Map<String, dynamic> eventDetails = {
+        'employee_id': employeeId,
+        'employee_name': employeeName,
+        'reason_code': reasonCode,
+        'reason_label': enrichedLabel,
+        'score_delta': delta,
+        'tier': severity == 'CRITICAL' ? 'CRITICAL' : 'MODERATE',
+        if (deviceId != null) 'device_id': deviceId,
+        if (details != null) ...details,
+      };
+      final String entryHash = sha256
+          .convert(utf8.encode(jsonEncode({
+            'prev_hash': prevHash,
+            'org_id': orgId,
+            'event_type': 'FRAUD_SUSPICION',
+            'severity': severity,
+            'actor_identifier': employeeId,
+            'ip_address': ipAddress,
+            'created_at': createdAt,
+            'details': eventDetails,
+          })))
+          .toString();
+
+      final postResp = await http
+          .post(
+            Uri.parse("$_supabaseUrl/rest/v1/pointage_audit_logs"),
+            headers: _headers,
+            body: jsonEncode({
+              'org_id': orgId,
+              if (orgCode != null) 'org_code': orgCode,
+              'event_type': 'FRAUD_SUSPICION',
+              'severity': severity,
+              'actor_name': employeeName,
+              'actor_identifier': employeeId,
+              'ip_address': ipAddress,
+              'user_agent': userAgent,
+              'details': eventDetails,
+              'prev_hash': prevHash,
+              'entry_hash': entryHash,
+              'created_at': createdAt,
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+
+      if (postResp.statusCode >= 200 && postResp.statusCode < 300) {
+        return true;
+      }
+      debugPrint("Erreur Supabase FRAUD_SUSPICION (${postResp.statusCode}): ${postResp.body}");
+    } catch (e) {
+      debugPrint("Exception Supabase FRAUD_SUSPICION ($reasonCode): $e");
+    }
+    return false;
+  }
+
+  Future<void> _enqueuePendingFraudReport(Map<String, dynamic> entry) async {
+    try {
+      final raw = await getMetaValue('pending_fraud_reports');
+      final List<dynamic> list = (raw != null && raw.isNotEmpty) ? (jsonDecode(raw) as List<dynamic>) : [];
+      list.add(entry);
+      final trimmed = list.length > 30 ? list.sublist(list.length - 30) : list;
+      await setMetaValue('pending_fraud_reports', jsonEncode(trimmed));
+    } catch (_) {}
+  }
+
+  Future<void> flushPendingFraudReports() async {
+    try {
+      final raw = await getMetaValue('pending_fraud_reports');
+      if (raw == null || raw.isEmpty) return;
+      final List<dynamic> list = jsonDecode(raw) as List<dynamic>;
+      if (list.isEmpty) return;
+
+      final List<dynamic> remaining = [];
+      for (final item in list) {
+        if (item is! Map) continue;
+        final ok = await _sendFraudLogDirectToSupabase(
+          orgId: item['org_id']?.toString() ?? '',
+          orgCode: item['org_code']?.toString(),
+          employeeId: item['employee_id']?.toString() ?? '',
+          employeeName: item['employee_name']?.toString() ?? 'Collaborateur',
+          reasonCode: item['reason_code']?.toString() ?? 'MOCK_GPS_DETECTED',
+          deviceId: item['device_id']?.toString(),
+          details: item['details'] is Map ? Map<String, dynamic>.from(item['details'] as Map) : null,
+        );
+        if (!ok) {
+          remaining.add(item);
+        }
+      }
+      await setMetaValue('pending_fraud_reports', jsonEncode(remaining));
+    } catch (_) {}
+  }
+
+  /// Remonte un incident de suspicion (barème 3 paliers) vers /api/fraud/report avec fallback SHA-256 direct Supabase + file d'attente hors-ligne.
   Future<Map<String, dynamic>?> reportFraudSuspicion({
     required String orgId,
     String? orgCode,
@@ -1519,73 +1683,31 @@ class OfflineSyncService {
         return Map<String, dynamic>.from(jsonDecode(resp.body));
       }
     } catch (e) {
-      print("Avertissement reportFraudSuspicion ($reasonCode): $e");
+      debugPrint("Avertissement reportFraudSuspicion ($reasonCode): $e");
     }
 
-    // Fallback direct Supabase si l'API Next.js distante retourne 404 ou est injoignable
-    try {
-      const Map<String, int> riskPointsMap = {
-        'MOCK_GPS_DETECTED': 60,
-        'FAKE_GPS_APP_INSTALLED': 70,
-        'ROOT_HOOK_DETECTED': 80,
-        'EMULATOR_DETECTED': 70,
-        'GPS_NETWORK_DIVERGENCE': 65,
-        'GNSS_SPOOF_ANOMALY': 60,
-        'TELEPORT_SPEED_ANOMALY': 65,
-        'MULTI_ACCOUNT_DEVICE_ATTEMPT': 50,
-        'LATE_CHECKOUT_SUSPICION': 35,
-        'FACE_MISMATCH_ASSISTED': 35,
-        'WIFI_BSSID_MISMATCH': 25,
-      };
-      const Map<String, String> riskLabelsMap = {
-        'MOCK_GPS_DETECTED': 'Position GPS simulée (Fake GPS)',
-        'FAKE_GPS_APP_INSTALLED': 'Application de trucage GPS détectée',
-        'ROOT_HOOK_DETECTED': 'Appareil rooté ou framework de hook (Magisk/LSPosed/Frida)',
-        'EMULATOR_DETECTED': 'Émulateur Android détecté',
-        'GPS_NETWORK_DIVERGENCE': 'Incohérence majeure GPS satellite vs réseau GSM/Wi-Fi',
-        'GNSS_SPOOF_ANOMALY': 'Anomalie matérielle GNSS (signal synthétique figé)',
-        'TELEPORT_SPEED_ANOMALY': 'Saut spatial impossible (téléportation GPS)',
-        'LATE_CHECKOUT_SUSPICION': 'Départ anormalement tardif (> +30 min après fin prévue)',
-        'FACE_MISMATCH_ASSISTED': 'Échec vérification faciale assistée',
-        'WIFI_BSSID_MISMATCH': 'Wi-Fi entreprise requis non détecté',
-      };
-      final int delta = riskPointsMap[reasonCode] ?? 20;
-      final String severity = delta >= 50 ? 'CRITICAL' : 'WARNING';
-      final spooferList = (details?['spoofer_packages'] is List)
-          ? (details!['spoofer_packages'] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
-          : (details?['installed_mock_apps'] is List
-              ? (details!['installed_mock_apps'] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
-              : const <String>[]);
-      final reasonsList = (details?['reasons'] is List)
-          ? (details!['reasons'] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
-          : const <String>[];
-      final String suffix = spooferList.isNotEmpty
-          ? ' [${spooferList.take(2).join(', ')}]'
-          : (reasonsList.isNotEmpty ? ' [${reasonsList.take(2).join(', ')}]' : '');
-      final String enrichedLabel = '${riskLabelsMap[reasonCode] ?? reasonCode}$suffix';
-      await http.post(
-        Uri.parse("$_supabaseUrl/rest/v1/pointage_audit_logs"),
-        headers: _headers,
-        body: jsonEncode({
-          'org_id': orgId,
-          if (orgCode != null) 'org_code': orgCode,
-          'event_type': 'FRAUD_SUSPICION',
-          'severity': severity,
-          'actor_name': employeeName,
-          'actor_identifier': employeeId,
-          'details': {
-            'employee_id': employeeId,
-            'employee_name': employeeName,
-            'reason_code': reasonCode,
-            'reason_label': enrichedLabel,
-            'score_delta': delta,
-            'tier': severity == 'CRITICAL' ? 'CRITICAL' : 'MODERATE',
-            if (deviceId != null) 'device_id': deviceId,
-            if (details != null) ...details,
-          },
-        }),
-      ).timeout(const Duration(seconds: 6));
-    } catch (_) {}
+    // Fallback direct Supabase avec chaîne SHA-256 complète
+    final sentDirect = await _sendFraudLogDirectToSupabase(
+      orgId: orgId,
+      orgCode: orgCode,
+      employeeId: employeeId,
+      employeeName: employeeName,
+      reasonCode: reasonCode,
+      deviceId: deviceId,
+      details: details,
+    );
+
+    if (!sentDirect) {
+      await _enqueuePendingFraudReport({
+        'org_id': orgId,
+        if (orgCode != null) 'org_code': orgCode,
+        'employee_id': employeeId,
+        'employee_name': employeeName,
+        'reason_code': reasonCode,
+        if (deviceId != null) 'device_id': deviceId,
+        if (details != null) 'details': details,
+      });
+    }
     return null;
   }
 

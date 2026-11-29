@@ -265,6 +265,32 @@ export default function MaquetteEmployePage() {
     };
   }, [schedules, scheduleOverridesMap, currentEmp, activeMissionToday]);
 
+  const earlyCheckInStatus = useMemo(() => {
+    const parseMin = (hhmm: string, fallback: number) => {
+      const [hRaw, mRaw] = String(hhmm || '').split(':');
+      const h = Number(hRaw);
+      const m = Number(mRaw || 0);
+      if (Number.isNaN(h) || Number.isNaN(m)) return fallback;
+      return Math.max(0, Math.min(23, h)) * 60 + Math.max(0, Math.min(59, m));
+    };
+    const now = new Date();
+    const currentMin = now.getHours() * 60 + now.getMinutes();
+    const startMin = parseMin(effectiveSchedule.start, 7 * 60 + 30);
+    const endMin = parseMin(effectiveSchedule.end, 17 * 60 + 30);
+    const earliest = (startMin - 30 + 1440) % 1440;
+    const opensAt = `${String(Math.floor(earliest / 60)).padStart(2, '0')}:${String(earliest % 60).padStart(2, '0')}`;
+    let locked = false;
+    if (effectiveSchedule.trackArrival && workPhase === 'notArrived') {
+      if (startMin >= 30) {
+        if (currentMin < earliest) locked = true;
+        else if (startMin <= 12 * 60 && endMin <= 18 * 60 && currentMin >= 21 * 60) locked = true;
+      } else if (currentMin >= startMin + 120 && currentMin < earliest) {
+        locked = true;
+      }
+    }
+    return { locked, opensAt };
+  }, [effectiveSchedule, workPhase, nowClock]);
+
   // Synchronise automatiquement la timeline du jour depuis les vrais pointages du jour
   useEffect(() => {
     const todayStr = new Date().toDateString();
@@ -296,6 +322,10 @@ export default function MaquetteEmployePage() {
   }, [empPunches]);
 
   const handleSimulatePunch = async () => {
+    if (workPhase === 'notArrived' && effectiveSchedule.trackArrival && earlyCheckInStatus.locked) {
+      showToast(`⏳ Pointage bloqué : prise de poste prévue à ${effectiveSchedule.start}, ouverture à ${earlyCheckInStatus.opensAt} (-30 min).`);
+      return;
+    }
     if (!isInZone) {
       showToast('⚠️ Hors zone GPS : rapprochez-vous du site ou justifiez votre absence.');
       return;
@@ -979,29 +1009,35 @@ export default function MaquetteEmployePage() {
                       className={`text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full mb-2 ${
                         !isInZone
                           ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                          : workPhase === 'notArrived'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : workPhase === 'working'
-                              ? 'bg-blue-50 text-[#1D4ED8] border border-blue-200'
-                              : workPhase === 'onBreak'
-                                ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                                : 'bg-slate-100 text-slate-700 border border-slate-200'
+                          : earlyCheckInStatus.locked
+                            ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                            : workPhase === 'notArrived'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : workPhase === 'working'
+                                ? 'bg-blue-50 text-[#1D4ED8] border border-blue-200'
+                                : workPhase === 'onBreak'
+                                  ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                  : 'bg-slate-100 text-slate-700 border border-slate-200'
                       }`}
                     >
                       {!isInZone
                         ? 'Rapprochez-vous du site'
-                        : workPhase === 'notArrived'
-                          ? 'Prêt à démarrer'
-                          : workPhase === 'working'
-                            ? 'En poste actuellement'
-                            : workPhase === 'onBreak'
-                              ? 'Pause déjeuner en cours'
-                              : 'Journée complétée'}
+                        : earlyCheckInStatus.locked
+                          ? `Ouverture à ${earlyCheckInStatus.opensAt} (prévu ${effectiveSchedule.start})`
+                          : workPhase === 'notArrived'
+                            ? 'Prêt à démarrer'
+                            : workPhase === 'working'
+                              ? 'En poste actuellement'
+                              : workPhase === 'onBreak'
+                                ? 'Pause déjeuner en cours'
+                                : 'Journée complétée'}
                     </span>
 
                     <h3 className="font-black text-base text-slate-900 tracking-tight">
                       {workPhase === 'notArrived'
-                        ? (effectiveSchedule.trackArrival ? 'Pointer mon Arrivée' : 'Pointer mon Départ')
+                        ? (earlyCheckInStatus.locked
+                            ? `Pointage bloqué avant ${earlyCheckInStatus.opensAt}`
+                            : (effectiveSchedule.trackArrival ? 'Pointer mon Arrivée' : 'Pointer mon Départ'))
                         : workPhase === 'working' && effectiveSchedule.hasBreak && !dayTimeline.breakEnd
                           ? 'Départ Pause Déjeuner'
                           : workPhase === 'working'
@@ -1042,16 +1078,20 @@ export default function MaquetteEmployePage() {
                         className={`relative z-10 w-36 h-36 rounded-full flex flex-col items-center justify-center transition-all duration-200 hover:scale-105 active:scale-90 cursor-pointer border-4 shadow-2xl ${
                           !isInZone
                             ? 'bg-gradient-to-br from-rose-50 to-rose-100 border-rose-500 text-rose-600 shadow-rose-500/25'
-                            : workPhase === 'completed'
-                              ? 'bg-gradient-to-br from-slate-100 to-slate-200 border-slate-500 text-slate-600 shadow-slate-500/20'
-                              : 'bg-gradient-to-br from-[#EFF6FF] via-[#DBEAFE] to-[#BFDBFE] border-[#1D4ED8] text-[#1D4ED8] shadow-[0_14px_34px_rgba(29,78,216,0.32)]'
+                            : earlyCheckInStatus.locked
+                              ? 'bg-gradient-to-br from-amber-50 to-amber-100 border-amber-500 text-amber-700 shadow-amber-500/25'
+                              : workPhase === 'completed'
+                                ? 'bg-gradient-to-br from-slate-100 to-slate-200 border-slate-500 text-slate-600 shadow-slate-500/20'
+                                : 'bg-gradient-to-br from-[#EFF6FF] via-[#DBEAFE] to-[#BFDBFE] border-[#1D4ED8] text-[#1D4ED8] shadow-[0_14px_34px_rgba(29,78,216,0.32)]'
                         }`}
                       >
-                        <WatilloLogo className="w-20 h-20 drop-shadow-xs" color="currentColor" accentColor={isInZone ? '#10B981' : '#BE123C'} />
+                        <WatilloLogo className="w-20 h-20 drop-shadow-xs" color="currentColor" accentColor={!isInZone ? '#BE123C' : earlyCheckInStatus.locked ? '#D97706' : '#10B981'} />
                         <span className="text-[9.5px] font-black uppercase tracking-widest mt-0.5">
                           {!isInZone
                             ? 'Hors Zone'
-                            : workPhase === 'notArrived'
+                            : earlyCheckInStatus.locked
+                              ? `Dès ${earlyCheckInStatus.opensAt}`
+                              : workPhase === 'notArrived'
                               ? 'Pointer'
                               : workPhase === 'working' && effectiveSchedule.hasBreak && !dayTimeline.breakEnd
                                 ? 'Pause'

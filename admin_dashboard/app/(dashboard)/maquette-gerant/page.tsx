@@ -510,8 +510,47 @@ export default function MaquetteGerantPage() {
         setOrgId(orgData.id);
         setOrgName(orgData.name);
         setOrgCode(orgData.org_code);
+        const loadDirectFraudSummary = async () => {
+          const sinceIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+          const { data: fRows } = await supabase
+            .from('pointage_audit_logs')
+            .select('id, severity, actor_name, actor_identifier, details, created_at')
+            .eq('org_id', orgData.id)
+            .eq('event_type', 'FRAUD_SUSPICION')
+            .gte('created_at', sinceIso)
+            .order('created_at', { ascending: false })
+            .limit(200);
+          const byEmp: Record<string, any> = {};
+          for (const row of fRows || []) {
+            const det = (row.details || {}) as Record<string, any>;
+            const empId = String(det.employee_id || row.actor_identifier || '');
+            if (!empId) continue;
+            if (!byEmp[empId]) {
+              byEmp[empId] = {
+                employee_id: empId,
+                employee_name: String(det.employee_name || row.actor_name || 'Collaborateur'),
+                occurrences: 0,
+                total_score: 0,
+                tier: 'LOW',
+                last_reason: det.reason_label || det.reason_code || 'Anomalie GPS',
+              };
+            }
+            const g = byEmp[empId];
+            g.occurrences += 1;
+            g.total_score += Number(det.score_delta) || 20;
+            g.tier = g.total_score >= 80 || g.occurrences >= 3 ? 'CRITICAL' : g.total_score >= 40 || g.occurrences === 2 ? 'MODERATE' : 'LOW';
+          }
+          const suspects = Object.values(byEmp).sort((a: any, b: any) => b.total_score - a.total_score);
+          setFraudSummary({
+            suspects,
+            critical_count: suspects.filter((s: any) => s.tier === 'CRITICAL').length,
+            moderate_count: suspects.filter((s: any) => s.tier === 'MODERATE').length,
+            total_events: (fRows || []).length,
+          });
+        };
+
         fetch(`/api/fraud/summary?org_id=${encodeURIComponent(orgData.id)}`)
-          .then((r) => r.json())
+          .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP'))))
           .then((d) => {
             if (d?.success) {
               setFraudSummary({
@@ -520,9 +559,13 @@ export default function MaquetteGerantPage() {
                 moderate_count: d.moderate_count || 0,
                 total_events: d.total_events || 0,
               });
+            } else {
+              loadDirectFraudSummary().catch(() => {});
             }
           })
-          .catch(() => {});
+          .catch(() => {
+            loadDirectFraudSummary().catch(() => {});
+          });
         const savedLogo = orgData.security_config?.org_logo || (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_logo') : null);
         if (savedLogo) setOrgLogo(savedLogo);
         if (orgData.security_config && typeof orgData.security_config === 'object') {
@@ -6092,25 +6135,58 @@ export default function MaquetteGerantPage() {
                       {fraudSummary.suspects.slice(0, 6).map((s: any) => (
                         <div
                           key={s.employee_id}
-                          className="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-[11px]"
+                          className="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-[11px]"
                         >
-                          <div className="min-w-0">
-                            <span className="font-extrabold text-slate-900 block truncate">{s.employee_name}</span>
-                            <span className="text-[10px] text-slate-500 block">
-                              {s.occurrences} incident(s) • Score {s.total_score} pts • {s.last_reason}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="font-extrabold text-slate-900 block truncate">{s.employee_name}</span>
+                              <span className="text-[10px] text-slate-500 block">
+                                {s.occurrences} incident(s) • Score {s.total_score} pts • {s.last_reason}
+                              </span>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[9px] font-black shrink-0 ${
+                                s.tier === 'CRITICAL'
+                                  ? 'bg-rose-600 text-white'
+                                  : s.tier === 'MODERATE'
+                                    ? 'bg-amber-500 text-white'
+                                    : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {s.tier === 'CRITICAL' ? 'CRITIQUE' : s.tier === 'MODERATE' ? 'MODÉRÉ' : 'FAIBLE'}
                             </span>
                           </div>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[9px] font-black shrink-0 ${
-                              s.tier === 'CRITICAL'
-                                ? 'bg-rose-600 text-white'
-                                : s.tier === 'MODERATE'
-                                  ? 'bg-amber-500 text-white'
-                                  : 'bg-slate-200 text-slate-700'
-                            }`}
-                          >
-                            {s.tier === 'CRITICAL' ? 'CRITIQUE' : s.tier === 'MODERATE' ? 'MODÉRÉ' : 'FAIBLE'}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await fetch('/api/broadcast', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({
+                                    org_id: orgId,
+                                    message: `Avertissement Direction : anomalie de géolocalisation détectée (${s.last_reason}). Désactivez tout outil Fake GPS immédiatement.`,
+                                    sender: 'Direction / Gérant',
+                                    urgent: true,
+                                    target_mode: 'CUSTOM',
+                                    target_employee_ids: [s.employee_id],
+                                    target_summary: `Avertissement (${s.employee_name})`,
+                                  }),
+                                });
+                                triggerToast(`✓ Avertissement Push envoyé à ${s.employee_name}.`);
+                              }}
+                              className="flex-1 py-1 px-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-[10px] cursor-pointer transition"
+                            >
+                              Avertir (Push)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUnbindEmployee(s.employee_id, s.employee_name)}
+                              className="flex-1 py-1 px-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[10px] cursor-pointer transition"
+                            >
+                              Dissocier téléphone
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>

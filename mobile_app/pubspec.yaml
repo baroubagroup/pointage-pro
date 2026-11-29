@@ -1,7 +1,7 @@
 name: pointage_mobile
 description: "Application de pointage géolocalisée sécurisée avec mode hors-ligne"
 publish_to: "none"
-version: 1.2.1+13
+version: 1.2.2+14
 
 environment:
   sdk: ">=3.0.0 <4.0.0"

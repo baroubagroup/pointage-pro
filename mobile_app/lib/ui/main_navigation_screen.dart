@@ -63,7 +63,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         _checkForEmergencyBroadcast();
       }
     });
-    _sessionSyncTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+    _sessionSyncTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       if (mounted) {
         _syncLatestSession();
       }

@@ -298,6 +298,12 @@ class ManagerApiService {
         ),
         headers: _headers,
       ),
+      http.get(
+        Uri.parse(
+          '$_supabaseUrl/rest/v1/pointage_audit_logs?org_id=eq.$orgId&event_type=eq.FRAUD_SUSPICION&order=created_at.desc&limit=200',
+        ),
+        headers: _headers,
+      ),
     ]);
 
     Map<String, dynamic>? org;
@@ -326,6 +332,16 @@ class ManagerApiService {
         ? List<Map<String, dynamic>>.from(jsonDecode(results[5].body))
         : <Map<String, dynamic>>[];
 
+    final fraudAuditLogs = results.length > 6 && results[6].statusCode == 200
+        ? List<Map<String, dynamic>>.from(jsonDecode(results[6].body))
+        : <Map<String, dynamic>>[];
+
+    final knownAuditIds = auditLogs.map((a) => a['id']?.toString()).toSet();
+    final mergedAuditLogs = <Map<String, dynamic>>[
+      ...auditLogs,
+      ...fraudAuditLogs.where((f) => !knownAuditIds.contains(f['id']?.toString())),
+    ]..sort((a, b) => (b['created_at']?.toString() ?? '').compareTo(a['created_at']?.toString() ?? ''));
+
     // Charger les justifications des collaborateurs de l'org
     List<Map<String, dynamic>> justifications = [];
     if (employees.isNotEmpty) {
@@ -343,14 +359,47 @@ class ManagerApiService {
       } catch (_) {}
     }
 
-    // Charger le barème Suspicions de Fraude 3 paliers (+ fallback local depuis pointage_audit_logs)
+    // Synthèse anti-fraude 3 paliers directe depuis Supabase + fusion /api/fraud/summary
+    final cutoff = DateTime.now().toUtc().subtract(const Duration(days: 30));
+    final Map<String, Map<String, dynamic>> byEmp = {};
+    int totalEventsDirect = 0;
+    for (final ev in mergedAuditLogs) {
+      if (ev['event_type'] != 'FRAUD_SUSPICION') continue;
+      final createdAt = DateTime.tryParse(ev['created_at']?.toString() ?? '')?.toUtc();
+      if (createdAt != null && createdAt.isBefore(cutoff)) continue;
+      final d = ev['details'];
+      if (d is! Map) continue;
+      final empId = (d['employee_id']?.toString() ?? ev['actor_identifier']?.toString() ?? '').trim();
+      if (empId.isEmpty) continue;
+      totalEventsDirect++;
+      final cur = byEmp.putIfAbsent(empId, () => {
+            'employee_id': empId,
+            'employee_name': d['employee_name']?.toString() ?? ev['actor_name']?.toString() ?? 'Collaborateur',
+            'occurrences': 0,
+            'total_score': 0,
+            'last_reason': translateFraudReason(
+              d['reason_code']?.toString(),
+              d['reason_label']?.toString(),
+            ),
+          });
+      cur['occurrences'] = (cur['occurrences'] as int) + 1;
+      cur['total_score'] = (cur['total_score'] as int) + ((d['score_delta'] as num?)?.toInt() ?? 20);
+    }
+    final suspectsDirect = byEmp.values.map((s) {
+      final occ = s['occurrences'] as int;
+      final score = s['total_score'] as int;
+      final tier = (score >= 80 || occ >= 3) ? 'CRITICAL' : ((score >= 40 || occ == 2) ? 'MODERATE' : 'LOW');
+      return {...s, 'tier': tier};
+    }).toList()
+      ..sort((a, b) => (b['total_score'] as int).compareTo(a['total_score'] as int));
+
     Map<String, dynamic> fraudSummary = {
-      'suspects': [],
-      'critical_count': 0,
-      'moderate_count': 0,
-      'total_events': 0,
+      'suspects': suspectsDirect,
+      'critical_count': suspectsDirect.where((s) => s['tier'] == 'CRITICAL').length,
+      'moderate_count': suspectsDirect.where((s) => s['tier'] == 'MODERATE').length,
+      'total_events': totalEventsDirect,
     };
-    bool fraudLoaded = false;
+
     try {
       final fResp = await http
           .get(Uri.parse('$_apiBaseUrl/api/fraud/summary?org_id=${Uri.encodeQueryComponent(orgId)}'))
@@ -358,53 +407,13 @@ class ManagerApiService {
       if (fResp.statusCode == 200) {
         final fJson = jsonDecode(fResp.body);
         if (fJson is Map && fJson['success'] == true) {
-          fraudSummary = Map<String, dynamic>.from(fJson);
-          fraudLoaded = true;
+          final apiEvents = (fJson['total_events'] as num?)?.toInt() ?? 0;
+          if (apiEvents >= totalEventsDirect) {
+            fraudSummary = Map<String, dynamic>.from(fJson);
+          }
         }
       }
     } catch (_) {}
-
-    if (!fraudLoaded) {
-      final cutoff = DateTime.now().toUtc().subtract(const Duration(days: 30));
-      final Map<String, Map<String, dynamic>> byEmp = {};
-      int totalEvents = 0;
-      for (final ev in auditLogs) {
-        if (ev['event_type'] != 'FRAUD_SUSPICION') continue;
-        final createdAt = DateTime.tryParse(ev['created_at']?.toString() ?? '')?.toUtc();
-        if (createdAt != null && createdAt.isBefore(cutoff)) continue;
-        final d = ev['details'];
-        if (d is! Map) continue;
-        final empId = d['employee_id']?.toString() ?? '';
-        if (empId.isEmpty) continue;
-        totalEvents++;
-        final cur = byEmp.putIfAbsent(empId, () => {
-              'employee_id': empId,
-              'employee_name': d['employee_name']?.toString() ?? 'Collaborateur',
-              'occurrences': 0,
-              'total_score': 0,
-              'last_reason': translateFraudReason(
-                d['reason_code']?.toString(),
-                d['reason_label']?.toString(),
-              ),
-            });
-        cur['occurrences'] = (cur['occurrences'] as int) + 1;
-        cur['total_score'] = (cur['total_score'] as int) + ((d['score_delta'] as num?)?.toInt() ?? 20);
-      }
-      final suspects = byEmp.values.map((s) {
-        final occ = s['occurrences'] as int;
-        final score = s['total_score'] as int;
-        final tier = (score >= 80 || occ >= 3) ? 'CRITICAL' : ((score >= 40 || occ == 2) ? 'MODERATE' : 'LOW');
-        return {...s, 'tier': tier};
-      }).toList()
-        ..sort((a, b) => (b['total_score'] as int).compareTo(a['total_score'] as int));
-
-      fraudSummary = {
-        'suspects': suspects,
-        'critical_count': suspects.where((s) => s['tier'] == 'CRITICAL').length,
-        'moderate_count': suspects.where((s) => s['tier'] == 'MODERATE').length,
-        'total_events': totalEvents,
-      };
-    }
 
     return {
       'org': org,
@@ -413,7 +422,7 @@ class ManagerApiService {
       'schedules': schedules,
       'logs': logs,
       'justifications': justifications,
-      'auditLogs': auditLogs,
+      'auditLogs': mergedAuditLogs,
       'fraudSummary': fraudSummary,
     };
   }

@@ -32,36 +32,34 @@ export async function GET(request: NextRequest) {
     app: {
       name: 'Watillo (Application Collaborateur Android)',
       package: 'com.barouba.pointage_mobile',
-      currentVersion: '1.2.1',
-      versionCode: 13,
-      minSupportedVersion: '1.2.1',
+      currentVersion: '1.2.2',
+      versionCode: 14,
+      minSupportedVersion: '1.2.2',
       isUpdateRequired: true,
       releaseDate: '2026-11-29',
       apkDownloadUrl: `${baseUrl}/api/app/download?app=employe`,
       apkDirectUrl: `${baseUrl}/apk/watillo-employe.apk`,
       changelog: [
-        'Bouclier Anti-Fraude GPS natif 6 couches (Fake GPS, Root/Magisk, LSPosed, Frida, émulateurs)',
-        'Vérification matérielle GNSS brute + divergence GPS/Réseau + détection téléportation',
-        'Enforcement strict du Wi-Fi BSSID d\'établissement selon la politique de sécurité',
-        'Canal push Android dédié pointagepro_urgent_alerts + annonces défilables',
-        'Missions terrain ponctuelles, couloirs horaires dynamiques & reconnaissance faciale ML Kit'
+        'Signalement anti-fraude SHA-256 immédiat vers le Gérant dès détection Fake GPS (+ file hors-ligne)',
+        'Verrouillage visuel et technique strict 30 min avant l\'heure de début (ex: 06h30 pour 07h00)',
+        'Bouclier Anti-Fraude GPS natif 6 couches sans faux positif sur ROM constructeur',
+        'Enforcement strict du Wi-Fi BSSID d\'établissement selon la politique de sécurité'
       ]
     },
     managerApp: {
       name: 'Watillo Gérant (Application Dirigeant Android)',
       package: 'com.barouba.watillo_gerant',
-      currentVersion: '1.1.0',
-      versionCode: 2,
+      currentVersion: '1.2.0',
+      versionCode: 3,
       minSupportedVersion: '1.0.0',
       releaseDate: '2026-11-29',
       apkDownloadUrl: `${baseUrl}/api/app/download?app=gerant`,
       apkDirectUrl: `${baseUrl}/apk/watillo-gerant.apk`,
       changelog: [
+        'Actions directes Anti-Fraude en 1 tap (Avertir par Push & Dissocier l\'appareil suspect)',
+        'Agrégation directe Supabase 200 dernières alertes Anti-Fraude + vérification auto de mise à jour',
         'Prise en charge complète des 6 couches d\'alertes anti-fraude GPS & Root/Hook en temps réel',
-        'Aperçu des annonces push défilable + diffusion FCM segmentée par site ou collaborateur',
-        'Cockpit dirigeant temps réel + notifications push FCM dirigeant',
-        'Extraction native de liens Google Maps pour Sites permanents & Missions terrain',
-        'Import Excel (.xlsx) & CSV universel avec mappage intelligent des colonnes'
+        'Extraction native de liens Google Maps & Import Excel (.xlsx/.csv) universel'
       ]
     },
     serverTimeUtc: new Date().toISOString()

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pointage_mobile/models/employee_session.dart';
 import 'package:pointage_mobile/services/security_service.dart';
 
 void main() {
@@ -278,6 +279,33 @@ void main() {
         ),
         isTrue,
       );
+    });
+  });
+
+  group('30-Minute Early Check-In Lock (morning_start - 30 min)', () {
+    test('Blocks before 06:30 and unlocks cleanly at 06:30 for a 07:00 shift', () {
+      const int start0700 = 7 * 60; // 07:00
+      const int end1700 = 17 * 60; // 17:00
+      expect(EmployeeSession.earliestCheckInMinutes(start0700), 6 * 60 + 30);
+
+      // Too early: 05:30 & 06:29 & previous night 22:25
+      expect(EmployeeSession.isEarlyCheckInLocked(currentMinutes: 5 * 60 + 30, startMinutes: start0700, endMinutes: end1700), isTrue);
+      expect(EmployeeSession.isEarlyCheckInLocked(currentMinutes: 6 * 60 + 29, startMinutes: start0700, endMinutes: end1700), isTrue);
+      expect(EmployeeSession.isEarlyCheckInLocked(currentMinutes: 22 * 60 + 25, startMinutes: start0700, endMinutes: end1700), isTrue);
+
+      // Open: 06:30 & 07:00 & 07:45 (late)
+      expect(EmployeeSession.isEarlyCheckInLocked(currentMinutes: 6 * 60 + 30, startMinutes: start0700, endMinutes: end1700), isFalse);
+      expect(EmployeeSession.isEarlyCheckInLocked(currentMinutes: 7 * 60, startMinutes: start0700, endMinutes: end1700), isFalse);
+      expect(EmployeeSession.isEarlyCheckInLocked(currentMinutes: 7 * 60 + 45, startMinutes: start0700, endMinutes: end1700), isFalse);
+    });
+
+    test('Handles midnight wrap cleanly for 00:15 shift (opens at 23:45)', () {
+      const int start0015 = 15;
+      const int end0600 = 6 * 60;
+      expect(EmployeeSession.earliestCheckInMinutes(start0015), 23 * 60 + 45);
+      expect(EmployeeSession.isEarlyCheckInLocked(currentMinutes: 23 * 60 + 30, startMinutes: start0015, endMinutes: end0600), isTrue);
+      expect(EmployeeSession.isEarlyCheckInLocked(currentMinutes: 23 * 60 + 45, startMinutes: start0015, endMinutes: end0600), isFalse);
+      expect(EmployeeSession.isEarlyCheckInLocked(currentMinutes: 20, startMinutes: start0015, endMinutes: end0600), isFalse);
     });
   });
 }

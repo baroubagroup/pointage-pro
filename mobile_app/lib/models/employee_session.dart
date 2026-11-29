@@ -388,4 +388,43 @@ class EmployeeSession {
     if (role == 'ADMIN') return 'Directeur / Gérant';
     return role;
   }
+
+  static int parseClockMinutes(String hhmm, [int fallbackMinutes = 480]) {
+    final parts = hhmm.split(':');
+    final h = int.tryParse(parts.first.trim());
+    final m = parts.length > 1 ? int.tryParse(parts[1].trim()) : 0;
+    if (h == null || m == null) return fallbackMinutes;
+    return h.clamp(0, 23) * 60 + m.clamp(0, 59);
+  }
+
+  static String formatMinutesHHMM(int totalMin) {
+    final safe = ((totalMin % 1440) + 1440) % 1440;
+    final h = (safe ~/ 60).toString().padLeft(2, '0');
+    final m = (safe % 60).toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  /// Heure minimale d'ouverture du pointage d'arrivée (`morning_start - 30 min`).
+  static int earliestCheckInMinutes(int startMinutes, {int windowMinutes = 30}) {
+    return (startMinutes - windowMinutes + 1440) % 1440;
+  }
+
+  /// Indique si le pointage d'arrivée doit être bloqué car effectué trop tôt avant `morning_start - 30 min`.
+  static bool isEarlyCheckInLocked({
+    required int currentMinutes,
+    required int startMinutes,
+    required int endMinutes,
+    int windowMinutes = 30,
+  }) {
+    final earliest = earliestCheckInMinutes(startMinutes, windowMinutes: windowMinutes);
+    if (startMinutes >= windowMinutes) {
+      if (currentMinutes < earliest) return true;
+      // Pour un service de jour (début <= 12h00, fin <= 18h00), bloque aussi tard le soir (>= 21h00).
+      if (startMinutes <= 12 * 60 && endMinutes <= 18 * 60 && currentMinutes >= 21 * 60) {
+        return true;
+      }
+      return false;
+    }
+    return currentMinutes >= startMinutes + 120 && currentMinutes < earliest;
+  }
 }

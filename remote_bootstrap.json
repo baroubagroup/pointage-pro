@@ -13,25 +13,25 @@
   "app": {
     "name": "Watillo (Application Collaborateur)",
     "package": "com.barouba.pointage_mobile",
-    "currentVersion": "1.2.1",
-    "versionCode": 13,
-    "minSupportedVersion": "1.2.1",
+    "currentVersion": "1.2.2",
+    "versionCode": 14,
+    "minSupportedVersion": "1.2.2",
     "isUpdateRequired": true,
     "releaseDate": "2026-11-29",
     "apkDownloadUrl": "https://pointage-pro.vercel.app/api/app/download?app=employe",
     "apkDirectUrl": "https://pointage-pro.vercel.app/apk/watillo-employe.apk",
     "changelog": [
-      "Bouclier Anti-Fraude GPS natif Android 6 couches (Fake GPS, Root/Magisk, LSPosed, Frida, émulateurs)",
-      "Double contrôle matériel GNSS brut (LocationManager gps/network/fused + GnssStatus) et vitesse de téléportation",
-      "Enforcement strict du Wi-Fi BSSID d'établissement si exigé par l'organisation",
-      "Notifications push urgent alerts avec canal Android dédié & annonces défilables"
+      "Signalement anti-fraude SHA-256 immédiat vers le Gérant dès détection Fake GPS (+ file hors-ligne)",
+      "Verrouillage visuel et technique strict 30 min avant l'heure prévue (ex: 06h30 pour 07h00)",
+      "Bouclier Anti-Fraude GPS natif Android 6 couches sans faux positifs sur ROM constructeur",
+      "Double contrôle matériel GNSS brut + divergence GPS/Réseau + détection téléportation"
     ]
   },
   "managerApp": {
     "name": "Watillo Gérant (Application Dirigeant)",
     "package": "com.barouba.watillo_gerant",
-    "currentVersion": "1.1.0",
-    "versionCode": 2,
+    "currentVersion": "1.2.0",
+    "versionCode": 3,
     "releaseDate": "2026-11-29",
     "apkDownloadUrl": "https://pointage-pro.vercel.app/api/app/download?app=gerant",
     "apkDirectUrl": "https://pointage-pro.vercel.app/apk/watillo-gerant.apk"

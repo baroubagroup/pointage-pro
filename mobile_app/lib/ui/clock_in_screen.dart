@@ -704,7 +704,52 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
       }
     }
 
-    // 1. Contrôle du géofencing + remontée suspicion palier
+    // 1. Verrouillage matinal strict : interdiction de pointer l'arrivée plus de 30 min avant l'heure prévue
+    final now = DateTime.now();
+    final eff = widget.session.effectiveScheduleForDate(now);
+    final int currentMinutes = now.hour * 60 + now.minute;
+    final int startMinutes = EmployeeSession.parseClockMinutes(eff.morningStart, 8 * 60);
+    final int endMinutes = EmployeeSession.parseClockMinutes(eff.afternoonEnd, 17 * 60);
+
+    if (type == PunchType.checkIn && !eff.isDepartureOnly) {
+      if (EmployeeSession.isEarlyCheckInLocked(
+        currentMinutes: currentMinutes,
+        startMinutes: startMinutes,
+        endMinutes: endMinutes,
+      )) {
+        final int earliestAllowed = EmployeeSession.earliestCheckInMinutes(startMinutes);
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+            title: const Row(
+              children: [
+                Icon(Icons.lock_clock_rounded, color: Color(0xFFF59E0B), size: 24),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text("Pointage pas encore ouvert", style: TextStyle(color: Color(0xFF0F172A), fontSize: 16, fontWeight: FontWeight.w900)),
+                ),
+              ],
+            ),
+            content: Text(
+              "Votre prise de poste est prévue à ${eff.morningStart}.\nLe pointage d'arrivée n'est autorisé qu'à partir de 30 minutes avant (${EmployeeSession.formatMinutesHHMM(earliestAllowed)}).",
+              style: const TextStyle(color: Color(0xFF475569), fontSize: 13, height: 1.4),
+            ),
+            actions: [
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white),
+                child: const Text("Compris"),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+    }
+
+    // 2. Contrôle du géofencing + remontée suspicion palier
     final maxRadius = widget.session.effectiveRadiusToday;
     if (!_isInGeofence && _distanceToSiteMeters > maxRadius) {
       _syncService.reportFraudSuspicion(
@@ -721,47 +766,6 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
       );
       _showOutOfZoneDialog();
       return;
-    }
-
-    // 2. Verrouillage matinal strict : interdiction d'arriver plus de 30 min avant l'heure prévue
-    final now = DateTime.now();
-    final eff = widget.session.effectiveScheduleForDate(now);
-    final int currentMinutes = now.hour * 60 + now.minute;
-    final int startMinutes = _parseClockMinutes(eff.morningStart, 8 * 60);
-    final int endMinutes = _parseClockMinutes(eff.afternoonEnd, 17 * 60);
-
-    if (type == PunchType.checkIn && !eff.isDepartureOnly) {
-      final int earliestAllowed = startMinutes - 30;
-      if (currentMinutes < earliestAllowed) {
-        await showDialog<void>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            backgroundColor: Colors.white,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-            title: const Row(
-              children: [
-                Icon(Icons.lock_clock_rounded, color: Color(0xFFF59E0B), size: 24),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text("Pointage pas encore ouvert", style: TextStyle(color: Color(0xFF0F172A), fontSize: 16, fontWeight: FontWeight.w900)),
-                ),
-              ],
-            ),
-            content: Text(
-              "Votre prise de poste est prévue à ${eff.morningStart}.\nLe pointage d'arrivée ouvre 30 minutes avant (${_formatMinutesHHMM(earliestAllowed)}).",
-              style: const TextStyle(color: Color(0xFF475569), fontSize: 13, height: 1.4),
-            ),
-            actions: [
-              ElevatedButton(
-                onPressed: () => Navigator.pop(ctx),
-                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white),
-                child: const Text("Compris"),
-              ),
-            ],
-          ),
-        );
-        return;
-      }
     }
 
     setState(() => _isLoading = true);
@@ -1950,6 +1954,20 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
     Color badgeFg;
     PunchType punchType;
 
+    final eff = widget.session.effectiveScheduleForDate(_currentTime);
+    final int nowMin = _currentTime.hour * 60 + _currentTime.minute;
+    final int startMin = EmployeeSession.parseClockMinutes(eff.morningStart, 8 * 60);
+    final int endMin = EmployeeSession.parseClockMinutes(eff.afternoonEnd, 17 * 60);
+    final bool isEarlyCheckInBlocked = _workState == DayWorkState.notArrived &&
+        !eff.isDepartureOnly &&
+        EmployeeSession.isEarlyCheckInLocked(
+          currentMinutes: nowMin,
+          startMinutes: startMin,
+          endMinutes: endMin,
+        );
+    final String opensAtLabel = EmployeeSession.formatMinutesHHMM(
+      EmployeeSession.earliestCheckInMinutes(startMin),
+    );
     final bool hasSecViolation = _securityViolationReason != null;
 
     if (hasSecViolation) {
@@ -1957,6 +1975,11 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
       badgeBg = const Color(0xFFFFF1F2);
       badgeBorder = const Color(0xFFFDA4AF);
       badgeFg = const Color(0xFF991B1B);
+    } else if (isEarlyCheckInBlocked) {
+      badgeText = "OUVERTURE À $opensAtLabel (PRÉVU ${eff.morningStart})";
+      badgeBg = const Color(0xFFFFFBEB);
+      badgeBorder = const Color(0xFFFDE68A);
+      badgeFg = const Color(0xFFB45309);
     } else if (!_isInGeofence) {
       badgeText = "RAPPROCHEZ-VOUS DU SITE";
       badgeBg = const Color(0xFFFFF1F2);
@@ -1984,7 +2007,6 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
       badgeFg = const Color(0xFF334155);
     }
 
-    final eff = widget.session.effectiveScheduleForDate(_currentTime);
     switch (_workState) {
       case DayWorkState.notArrived:
         if (eff.isDepartureOnly) {
@@ -2023,18 +2045,25 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
     if (hasSecViolation) {
       actionTitle = "Signal GPS Bloqué (Sécurité)";
       shortLabel = "BLOQUÉ";
+    } else if (isEarlyCheckInBlocked) {
+      actionTitle = "Pointage bloqué avant $opensAtLabel";
+      shortLabel = "DÈS $opensAtLabel";
     }
 
     final Color sensorBorder = hasSecViolation
         ? const Color(0xFFDC2626)
-        : (!_isInGeofence
-            ? const Color(0xFFF43F5E)
-            : (_workState == DayWorkState.completed ? const Color(0xFF64748B) : const Color(0xFF1D4ED8)));
+        : (isEarlyCheckInBlocked
+            ? const Color(0xFFD97706)
+            : (!_isInGeofence
+                ? const Color(0xFFF43F5E)
+                : (_workState == DayWorkState.completed ? const Color(0xFF64748B) : const Color(0xFF1D4ED8))));
     final Color sensorTint = hasSecViolation
         ? const Color(0xFFDC2626)
-        : (!_isInGeofence
-            ? const Color(0xFFF43F5E)
-            : (_workState == DayWorkState.completed ? const Color(0xFF64748B) : const Color(0xFF2563EB)));
+        : (isEarlyCheckInBlocked
+            ? const Color(0xFFF59E0B)
+            : (!_isInGeofence
+                ? const Color(0xFFF43F5E)
+                : (_workState == DayWorkState.completed ? const Color(0xFF64748B) : const Color(0xFF2563EB))));
 
     return Container(
       width: double.infinity,
@@ -2161,11 +2190,13 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
                             gradient: LinearGradient(
-                              colors: !_isInGeofence
+                              colors: (hasSecViolation || !_isInGeofence)
                                   ? const [Color(0xFFFFF1F2), Color(0xFFFFE4E6)]
-                                  : (_workState == DayWorkState.completed
-                                      ? const [Color(0xFFF1F5F9), Color(0xFFE2E8F0)]
-                                      : const [Color(0xFFEFF6FF), Color(0xFFDBEAFE), Color(0xFFBFDBFE)]),
+                                  : (isEarlyCheckInBlocked
+                                      ? const [Color(0xFFFFFBEB), Color(0xFFFEF3C7)]
+                                      : (_workState == DayWorkState.completed
+                                          ? const [Color(0xFFF1F5F9), Color(0xFFE2E8F0)]
+                                          : const [Color(0xFFEFF6FF), Color(0xFFDBEAFE), Color(0xFFBFDBFE)])),
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
                             ),
@@ -2197,9 +2228,11 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
                                       WatilloLogoMark(
                                         size: 64,
                                         color: sensorBorder,
-                                        accentColor: !_isInGeofence
+                                        accentColor: (hasSecViolation || !_isInGeofence)
                                             ? const Color(0xFFBE123C)
-                                            : const Color(0xFF10B981),
+                                            : (isEarlyCheckInBlocked
+                                                ? const Color(0xFFD97706)
+                                                : const Color(0xFF10B981)),
                                       ),
                                       const SizedBox(height: 3),
                                       Text(

@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../services/manager_api_service.dart';
 import '../services/manager_push_service.dart';
 import '../services/manager_reminder_service.dart';
+import '../services/manager_update_service.dart';
 import 'manager_login_screen.dart';
 import 'manager_qr_pdf_helper.dart';
 import 'releves_rh_drawer.dart';
@@ -70,6 +71,9 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
     });
     _loadData();
     _autoTimer = Timer.periodic(const Duration(seconds: 18), (_) => _loadData(silent: true));
+    Future.delayed(const Duration(seconds: 3), () {
+      if (mounted) ManagerUpdateService().checkForUpdate(context: context);
+    });
   }
 
   @override
@@ -555,6 +559,8 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
               else
                 ...suspects.map((s) {
                   final tier = s['tier']?.toString() ?? 'LOW';
+                  final empId = s['employee_id']?.toString() ?? '';
+                  final empName = s['employee_name']?.toString() ?? 'Agent';
                   final tierBg = tier == 'CRITICAL'
                       ? const Color(0xFFE11D48)
                       : (tier == 'MODERATE' ? const Color(0xFFD97706) : const Color(0xFF475569));
@@ -562,26 +568,81 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                     margin: const EdgeInsets.only(bottom: 8),
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(empName, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5)),
+                                  Text('${s['occurrences']} incident(s) • ${s['total_score']} pts • ${s['last_reason']}', style: const TextStyle(color: Color(0xFF64748B), fontSize: 10.5)),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(color: tierBg, borderRadius: BorderRadius.circular(10)),
+                              child: Text(
+                                tier == 'CRITICAL' ? 'CRITIQUE' : (tier == 'MODERATE' ? 'MODÉRÉ' : 'FAIBLE'),
+                                style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.w900),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (empId.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Row(
                             children: [
-                              Text(s['employee_name']?.toString() ?? 'Agent', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5)),
-                              Text('${s['occurrences']} incident(s) • ${s['total_score']} pts • ${s['last_reason']}', style: const TextStyle(color: Color(0xFF64748B), fontSize: 10.5)),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () async {
+                                    await _api.sendBroadcastPush(
+                                      orgId: _session.orgId,
+                                      message:
+                                          'Avertissement Direction : anomalie de géolocalisation détectée sur votre appareil (${s['last_reason']}). Merci de désactiver tout outil de simulation GPS.',
+                                      sender: _session.managerName,
+                                      targetMode: 'CUSTOM',
+                                      targetEmployeeIds: [empId],
+                                      targetSummary: 'Avertissement ($empName)',
+                                    );
+                                    _toast('Avertissement envoyé à $empName.');
+                                  },
+                                  icon: const Icon(Icons.notifications_active_outlined, size: 13),
+                                  label: const Text('Avertir (Push)', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800)),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: const Color(0xFFD97706),
+                                    side: const BorderSide(color: Color(0xFFFDE68A)),
+                                    padding: const EdgeInsets.symmetric(vertical: 4),
+                                    minimumSize: const Size(0, 30),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: () async {
+                                    await _api.unbindDevice(_session.orgId, empId, empName);
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    _toast('Téléphone de $empName dissocié.');
+                                    await _loadData();
+                                  },
+                                  icon: const Icon(Icons.phonelink_erase_rounded, size: 13),
+                                  label: const Text('Dissocier', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800)),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: const Color(0xFFE11D48),
+                                    side: const BorderSide(color: Color(0xFFFECDD3)),
+                                    padding: const EdgeInsets.symmetric(vertical: 4),
+                                    minimumSize: const Size(0, 30),
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(color: tierBg, borderRadius: BorderRadius.circular(10)),
-                          child: Text(
-                            tier == 'CRITICAL' ? 'CRITIQUE' : (tier == 'MODERATE' ? 'MODÉRÉ' : 'FAIBLE'),
-                            style: const TextStyle(color: Colors.white, fontSize: 9.5, fontWeight: FontWeight.w900),
-                          ),
-                        ),
+                        ],
                       ],
                     ),
                   );

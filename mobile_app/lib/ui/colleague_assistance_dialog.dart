@@ -111,6 +111,33 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
   Future<void> _processFaceVerificationAndPunch() async {
     if (_selectedColleague == null) return;
 
+    // Contrôle strict d'ouverture 30 min avant l'heure prévue pour le collègue
+    final sched = _selectedColleague!['pointage_schedules'] is Map
+        ? Map<String, dynamic>.from(_selectedColleague!['pointage_schedules'] as Map)
+        : null;
+    final String colCat = (sched?['category']?.toString() ?? widget.currentSession.scheduleCategory).trim();
+    if (colCat != 'Départ seul') {
+      final now = DateTime.now();
+      final int currentMin = now.hour * 60 + now.minute;
+      final String mStartRaw = sched?['morning_start']?.toString() ?? widget.currentSession.effectiveScheduleForDate(now).morningStart;
+      final String aEndRaw = sched?['afternoon_end']?.toString() ?? widget.currentSession.effectiveScheduleForDate(now).afternoonEnd;
+      final int startMin = EmployeeSession.parseClockMinutes(mStartRaw, 8 * 60);
+      final int endMin = EmployeeSession.parseClockMinutes(aEndRaw, 17 * 60);
+      if (EmployeeSession.isEarlyCheckInLocked(
+        currentMinutes: currentMin,
+        startMinutes: startMin,
+        endMinutes: endMin,
+      )) {
+        final opensAt = EmployeeSession.formatMinutesHHMM(EmployeeSession.earliestCheckInMinutes(startMin));
+        if (mounted) {
+          setState(() {
+            _scanStatusText = "Pointage impossible avant $opensAt (prise de poste du collègue prévue à ${EmployeeSession.formatMinutesHHMM(startMin)}).";
+          });
+        }
+        return;
+      }
+    }
+
     setState(() {
       _isVerifying = true;
       _scanStatusText = "Analyse des repères faciaux en mémoire vive...";
