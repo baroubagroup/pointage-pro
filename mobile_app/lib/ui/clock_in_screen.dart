@@ -49,6 +49,9 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
   String? _localPhotoPath;
   String? _securityViolationReason;
   String? _securityViolationCode;
+  String? _lastAutoReportedSig;
+  DateTime? _lastAutoReportedAt;
+  String? _cachedDeviceId;
 
   // Timeline 4 Temps & State Machine
   DayWorkState _workState = DayWorkState.notArrived;
@@ -233,6 +236,7 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
           _gpsReady = true;
         });
       }
+      _reportRealtimeSecurityViolation(secEx);
     } catch (e) {
       // Conserver la dernière mesure connue en cas d'atténuation du signal GPS en intérieur
       if (mounted) {
@@ -246,6 +250,39 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
         });
       }
     }
+  }
+
+  Future<void> _reportRealtimeSecurityViolation(SecurityViolationException secEx) async {
+    final nowUtc = DateTime.now().toUtc();
+    final sig = secEx.signature;
+    if (!shouldAutoReportViolation(
+      lastReportedSignature: _lastAutoReportedSig,
+      lastReportedAtUtc: _lastAutoReportedAt,
+      currentSignature: sig,
+      nowUtc: nowUtc,
+    )) {
+      return;
+    }
+
+    _lastAutoReportedSig = sig;
+    _lastAutoReportedAt = nowUtc;
+
+    try {
+      _cachedDeviceId ??= (await _securityService.getDeviceMetadata()).deviceId;
+    } catch (_) {}
+
+    _syncService.reportFraudSuspicion(
+      orgId: widget.session.orgId,
+      orgCode: widget.session.orgCode,
+      employeeId: widget.session.id,
+      employeeName: widget.session.fullName,
+      reasonCode: secEx.reasonCode,
+      deviceId: _cachedDeviceId,
+      details: {
+        'trigger': 'realtime_shield_scan',
+        ...secEx.details,
+      },
+    );
   }
 
   /// Machine à États Finis (FSM) : empêche le double pointage d'arrivée

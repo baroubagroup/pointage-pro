@@ -221,4 +221,63 @@ void main() {
       expect(SecurityService.isWifiBssidAuthorized(null, []), isTrue);
     });
   });
+
+  group('Realtime Fraud Auto-Reporting & Signature Deduplication', () {
+    test('Triggers immediate re-report when employee switches to a different Fake GPS app', () {
+      final t0 = DateTime.utc(2026, 11, 29, 14, 0, 0);
+      final app1 = SecurityViolationException(
+        reasonCode: 'FAKE_GPS_APP_INSTALLED',
+        message: 'Fake GPS 1',
+        details: {'spoofer_packages': ['Fake GPS (com.lexa.fakegps)']},
+      );
+      final app2 = SecurityViolationException(
+        reasonCode: 'FAKE_GPS_APP_INSTALLED',
+        message: 'Fake GPS 2',
+        details: {'spoofer_packages': ['Lockito (fr.dvilleneuve.lockito)']},
+      );
+
+      expect(
+        shouldAutoReportViolation(
+          lastReportedSignature: null,
+          lastReportedAtUtc: null,
+          currentSignature: app1.signature,
+          nowUtc: t0,
+        ),
+        isTrue,
+      );
+
+      // Same Fake GPS 12s later -> throttled
+      expect(
+        shouldAutoReportViolation(
+          lastReportedSignature: app1.signature,
+          lastReportedAtUtc: t0,
+          currentSignature: app1.signature,
+          nowUtc: t0.add(const Duration(seconds: 12)),
+        ),
+        isFalse,
+      );
+
+      // Switched to a DIFFERENT Fake GPS app 12s later -> reported immediately
+      expect(
+        shouldAutoReportViolation(
+          lastReportedSignature: app1.signature,
+          lastReportedAtUtc: t0,
+          currentSignature: app2.signature,
+          nowUtc: t0.add(const Duration(seconds: 12)),
+        ),
+        isTrue,
+      );
+
+      // Same violation persisting past cooldown -> re-reported to escalate score
+      expect(
+        shouldAutoReportViolation(
+          lastReportedSignature: app1.signature,
+          lastReportedAtUtc: t0,
+          currentSignature: app1.signature,
+          nowUtc: t0.add(const Duration(seconds: 95)),
+        ),
+        isTrue,
+      );
+    });
+  });
 }

@@ -1551,6 +1551,18 @@ class OfflineSyncService {
       };
       final int delta = riskPointsMap[reasonCode] ?? 20;
       final String severity = delta >= 50 ? 'CRITICAL' : 'WARNING';
+      final spooferList = (details?['spoofer_packages'] is List)
+          ? (details!['spoofer_packages'] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+          : (details?['installed_mock_apps'] is List
+              ? (details!['installed_mock_apps'] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+              : const <String>[]);
+      final reasonsList = (details?['reasons'] is List)
+          ? (details!['reasons'] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+          : const <String>[];
+      final String suffix = spooferList.isNotEmpty
+          ? ' [${spooferList.take(2).join(', ')}]'
+          : (reasonsList.isNotEmpty ? ' [${reasonsList.take(2).join(', ')}]' : '');
+      final String enrichedLabel = '${riskLabelsMap[reasonCode] ?? reasonCode}$suffix';
       await http.post(
         Uri.parse("$_supabaseUrl/rest/v1/pointage_audit_logs"),
         headers: _headers,
@@ -1565,7 +1577,7 @@ class OfflineSyncService {
             'employee_id': employeeId,
             'employee_name': employeeName,
             'reason_code': reasonCode,
-            'reason_label': riskLabelsMap[reasonCode] ?? reasonCode,
+            'reason_label': enrichedLabel,
             'score_delta': delta,
             'tier': severity == 'CRITICAL' ? 'CRITICAL' : 'MODERATE',
             if (deviceId != null) 'device_id': deviceId,

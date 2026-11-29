@@ -32,9 +32,9 @@ export async function GET(request: NextRequest) {
     app: {
       name: 'Watillo (Application Collaborateur Android)',
       package: 'com.barouba.pointage_mobile',
-      currentVersion: '1.2.0',
-      versionCode: 12,
-      minSupportedVersion: '1.2.0',
+      currentVersion: '1.2.1',
+      versionCode: 13,
+      minSupportedVersion: '1.2.1',
       isUpdateRequired: true,
       releaseDate: '2026-11-29',
       apkDownloadUrl: `${baseUrl}/api/app/download?app=employe`,

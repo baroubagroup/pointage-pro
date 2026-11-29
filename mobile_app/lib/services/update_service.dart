@@ -27,8 +27,8 @@ class AppUpdateInfo {
   factory AppUpdateInfo.fromJson(Map<String, dynamic> json) {
     final app = json['app'] as Map<String, dynamic>? ?? {};
     return AppUpdateInfo(
-      latestVersion: app['currentVersion'] as String? ?? '1.2.0',
-      versionCode: app['versionCode'] as int? ?? 12,
+      latestVersion: app['currentVersion'] as String? ?? '1.2.1',
+      versionCode: app['versionCode'] as int? ?? 13,
       minSupportedVersion: app['minSupportedVersion'] as String? ?? '1.0.0',
       isUpdateRequired: app['isUpdateRequired'] as bool? ?? false,
       releaseDate: app['releaseDate'] as String? ?? '2026-11-29',
@@ -44,8 +44,8 @@ class UpdateService {
   factory UpdateService() => _instance;
   UpdateService._internal();
 
-  static const String currentAppVersion = "1.2.0";
-  static const int currentVersionCode = 12;
+  static const String currentAppVersion = "1.2.1";
+  static const int currentVersionCode = 13;
 
   // URL du serveur Next.js + Bootstrap GitHub universel (joignable même hors Wi-Fi local)
   static const String defaultUpdateServerUrl = "http://192.168.11.106:3000/api/app/version";

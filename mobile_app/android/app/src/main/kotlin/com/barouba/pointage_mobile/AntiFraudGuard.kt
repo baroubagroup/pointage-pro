@@ -201,6 +201,7 @@ class AntiFraudGuard(private val context: Context) {
 
         result["isRootedOrHooked"] = rootAudit.isTampered || pkgAudit.rootHookApps.isNotEmpty()
         result["rootReasons"] = (rootAudit.reasons + pkgAudit.rootHookApps.map { "pkg:$it" }).distinct()
+        result["softRootSignals"] = rootAudit.softSignals
         result["isEmulator"] = emuAudit.first
         result["emulatorReason"] = emuAudit.second
         result["isClonedApp"] = isCloned
@@ -367,18 +368,17 @@ class AntiFraudGuard(private val context: Context) {
             "com.blogspot.newapphorizons.fakegps", "com.gsmartstudio.fakegps", "com.lkr.fakelocation",
             "com.rosteam.gpsemulator", "ru.gavrikov.mocklocations", "com.theappninjas.fakegpsjoystick",
             "org.hola.gpslocation", "com.pe.fakegpsrun", "com.evezzon.fakegps", "com.kfn.fakegps",
-            "imyfone.anyto", "itoolab.anygo", "drfone.virtual", "tenorshare.ianygo"
+            "imyfone.anyto", "itoolab.anygo", "drfone.virtual", "tenorshare.ianygo",
+            "com.tw.mocklocation", "com.lerist.fakelocation"
         )
 
         val rootHookPkgs = listOf(
             "com.topjohnwu.magisk", "io.github.huskydg.magisk", "me.weishu.kernelsu",
             "me.bmax.apatch", "de.robv.android.xposed", "org.lsposed.manager",
             "io.github.lsposed.manager", "org.meowcat.edxposed.manager", "com.saurik.substrate",
-            "com.tw.mocklocation", "com.github.thepiemonkey.hidemocklocation",
-            "com.lerist.fakelocation", "eu.chainfire.supersu", "com.koushikdutta.superuser",
-            "com.noshufou.android.su", "com.kingroot.kinguser", "com.chelpus.lackypatch",
-            "ru.sxbu.luckypatcher", "com.android.vending.billing.inappservice.luck",
-            "com.lbe.parallel", "com.parallel.space", "com.excelliance.dualaid"
+            "com.github.thepiemonkey.hidemocklocation",
+            "eu.chainfire.supersu", "com.koushikdutta.superuser",
+            "com.noshufou.android.su", "com.kingroot.kinguser"
         )
 
         for (pkgInfo in packages) {
@@ -453,16 +453,21 @@ class AntiFraudGuard(private val context: Context) {
         }
     }
 
-    private data class RootAuditResult(val isTampered: Boolean, val reasons: List<String>)
+    private data class RootAuditResult(
+        val isTampered: Boolean,
+        val reasons: List<String>,
+        val softSignals: List<String>
+    )
 
     private fun checkRootHooksAndIntegrity(): RootAuditResult {
         val reasons = mutableListOf<String>()
+        val softSignals = mutableListOf<String>()
 
         val suPaths = listOf(
             "/system/bin/su", "/system/xbin/su", "/sbin/su",
             "/data/local/su", "/data/local/bin/su", "/data/local/xbin/su",
             "/system/sd/xbin/su", "/system/bin/failsafe/su", "/su/bin/su",
-            "/vendor/bin/su", "/system/app/Superuser.apk",
+            "/system/app/Superuser.apk",
             "/data/adb/magisk", "/data/adb/ksu", "/data/adb/ap"
         )
         for (p in suPaths) {
@@ -472,24 +477,32 @@ class AntiFraudGuard(private val context: Context) {
             }
         }
 
+        // Signaux faibles OEM (fréquents sur ROM constructeur Transsion/Xiaomi/Mediatek non rootées) :
+        // enregistrés en télémétrie uniquement sans bloquer un appareil sain.
         try {
             if ((Build.TAGS ?: "").contains("test-keys", ignoreCase = true)) {
-                reasons.add("build:test-keys")
+                softSignals.add("build:test-keys")
             }
         } catch (_: Throwable) {
         }
 
         val roDebuggable = readSystemProp("ro.debuggable")
-        if (roDebuggable == "1") reasons.add("prop:ro.debuggable=1")
+        if (roDebuggable == "1") softSignals.add("prop:ro.debuggable=1")
 
         val roSecure = readSystemProp("ro.secure")
-        if (roSecure == "0") reasons.add("prop:ro.secure=0")
+        if (roSecure == "0") softSignals.add("prop:ro.secure=0")
 
-        if (Debug.isDebuggerConnected() || Debug.waitingForDebugger()) {
+        val isAppDebuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!isAppDebuggable && (Debug.isDebuggerConnected() || Debug.waitingForDebugger())) {
             reasons.add("debugger_attached")
         }
 
-        val suspiciousLibs = listOf("frida", "xposed", "lsposed", "edxposed", "substrate", "zygisk", "riru", "magisk")
+        val suspiciousLibs = listOf(
+            "frida-agent", "frida-gadget", "frida-server", "libfrida",
+            "libxposed", "xposedbridge", "liblspd", "lsposed", "edxposed",
+            "libsubstrate", "cydiasubstrate", "zygisk", "libriru",
+            "libmagisk", "magiskhide"
+        )
         try {
             File("/proc/self/maps").bufferedReader().useLines { lines ->
                 lines.forEach { line ->
@@ -518,7 +531,7 @@ class AntiFraudGuard(private val context: Context) {
         }
 
         val distinct = reasons.distinct()
-        return RootAuditResult(distinct.isNotEmpty(), distinct)
+        return RootAuditResult(distinct.isNotEmpty(), distinct, softSignals.distinct())
     }
 
     private fun readSystemProp(propName: String): String {
@@ -565,8 +578,8 @@ class AntiFraudGuard(private val context: Context) {
     private fun checkAppClonerPath(): Boolean {
         return try {
             val path = context.filesDir.absolutePath.lowercase()
-            val clonerHints = listOf("parallel", "virtualapp", "dualspace", "lbe", "clone")
-            clonerHints.any { path.contains(it) }
+            val clonerHints = listOf("virtualapp", "parallel_space", "dualspace", "lbe_parallel", "excelliance", "dkplugin", "multiapp", "cloneapp")
+            clonerHints.any { path.contains(it) } || !path.contains(context.packageName.lowercase())
         } catch (_: Throwable) {
             false
         }

@@ -45,6 +45,21 @@ export async function POST(req: NextRequest) {
     }
 
     const riskDef = RISK_POINTS[reasonCode] || { points: 20, label: reasonCode };
+    const spooferPkgs = Array.isArray(extra.spoofer_packages)
+      ? extra.spoofer_packages.map((x: any) => String(x)).filter(Boolean)
+      : Array.isArray(extra.installed_mock_apps)
+        ? extra.installed_mock_apps.map((x: any) => String(x)).filter(Boolean)
+        : [];
+    const rootReasons = Array.isArray(extra.reasons)
+      ? extra.reasons.map((x: any) => String(x)).filter(Boolean)
+      : [];
+    const suffix =
+      spooferPkgs.length > 0
+        ? ` [${spooferPkgs.slice(0, 2).join(', ')}]`
+        : rootReasons.length > 0
+          ? ` [${rootReasons.slice(0, 2).join(', ')}]`
+          : '';
+    const enrichedLabel = `${riskDef.label}${suffix}`;
     const supabase = await createClient();
 
     // Calcul du barème sur les 30 derniers jours pour cet employé
@@ -89,7 +104,7 @@ export async function POST(req: NextRequest) {
       employee_id: employeeId,
       employee_name: employeeName,
       reason_code: reasonCode,
-      reason_label: riskDef.label,
+      reason_label: enrichedLabel,
       score_delta: riskDef.points,
       total_score_30d: totalScore,
       occurrences_30d: occurrences,
@@ -142,7 +157,7 @@ export async function POST(req: NextRequest) {
           tier === 'CRITICAL'
             ? `Alerte Anti-Fraude Critique — ${employeeName}`
             : `Suspicion Anti-Fraude — ${employeeName}`,
-        body: `${riskDef.label} (Score 30j : ${totalScore} pts)`,
+        body: `${enrichedLabel} (Score 30j : ${totalScore} pts)`,
         data: {
           type: 'FRAUD_SUSPICION',
           tier,

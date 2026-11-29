@@ -351,7 +351,7 @@ export default function LandingPage() {
                   />
                   <div>
                     <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-black uppercase tracking-wider">
-                      Application Collaborateur • v1.2.0
+                      Application Collaborateur • v1.2.1
                     </span>
                     <h3 className="text-2xl font-black text-white mt-1">Watillo</h3>
                     <p className="text-xs text-slate-400 font-mono">watillo-employe.apk • Android 8+</p>
@@ -825,7 +825,7 @@ export default function LandingPage() {
                 <div className="bg-black rounded-3xl p-6 border border-slate-800 text-center space-y-5 max-w-sm mx-auto w-full shadow-inner">
                   <div className="flex items-center justify-between text-[11px] text-slate-400 pb-2 border-b border-slate-900">
                     <span>12:28 • 4G LTE</span>
-                    <span>Watillo v1.2.0</span>
+                    <span>Watillo v1.2.1</span>
                   </div>
                   <div className="w-20 h-20 rounded-full bg-gradient-to-tr from-amber-500 to-amber-300 mx-auto flex items-center justify-center text-slate-950 font-black shadow-lg shadow-amber-500/30">
                     <Fingerprint className="w-10 h-10" />

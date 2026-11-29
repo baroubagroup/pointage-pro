@@ -134,7 +134,7 @@ function ApkDownloadContent() {
                       Pour Collaborateurs
                     </span>
                     <h3 className="text-lg font-black text-slate-900 mt-1">Watillo</h3>
-                    <p className="text-[11px] font-mono text-slate-500">v1.2.0 • Build 12 • ~58 Mo</p>
+                    <p className="text-[11px] font-mono text-slate-500">v1.2.1 • Build 13 • ~58 Mo</p>
                   </div>
                 </div>
               </div>

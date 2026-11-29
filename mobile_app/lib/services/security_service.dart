@@ -27,6 +27,36 @@ class SecurityViolationException implements Exception {
 
   @override
   String toString() => message;
+
+  /// Empreinte canonique d'une anomalie (code + paquets/indices détectés)
+  /// permettant de signaler chaque nouvel outil ou changement de méthode de fraude.
+  String get signature {
+    final rawPkgs = details['spoofer_packages'] ??
+        details['active_mock_apps'] ??
+        details['installed_mock_apps'] ??
+        details['reasons'] ??
+        details['native_sources'];
+    if (rawPkgs is List && rawPkgs.isNotEmpty) {
+      final sorted = rawPkgs.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList()..sort();
+      return '$reasonCode|${sorted.join(",")}';
+    }
+    if (details['emulator'] != null) {
+      return '$reasonCode|${details['emulator']}';
+    }
+    return reasonCode;
+  }
+}
+
+bool shouldAutoReportViolation({
+  required String? lastReportedSignature,
+  required DateTime? lastReportedAtUtc,
+  required String currentSignature,
+  required DateTime nowUtc,
+  Duration cooldown = const Duration(seconds: 90),
+}) {
+  if (lastReportedSignature == null || lastReportedAtUtc == null) return true;
+  if (lastReportedSignature != currentSignature) return true;
+  return nowUtc.difference(lastReportedAtUtc) >= cooldown;
 }
 
 class VerifiedLocationResult {
@@ -186,10 +216,13 @@ class SecurityService {
     // Couche 3 : Root / Magisk / KernelSU / LSPosed / Xposed / Frida / App Cloner / Émulateur
     if (native['isRootedOrHooked'] == true || native['isClonedApp'] == true) {
       final reasons = _asStringListStatic(native['rootReasons']);
+      final String detailHint = reasons.isNotEmpty
+          ? " (Indices : ${reasons.take(3).join(', ')})"
+          : (native['isClonedApp'] == true ? " (Exécution en environnement cloné)" : "");
       throw SecurityViolationException(
         reasonCode: 'ROOT_HOOK_DETECTED',
         message:
-            "Manipulation système détectée (téléphone rooté, Magisk/LSPosed/Frida ou application clonée). Le pointage sécurisé est bloqué sur cet appareil.",
+            "Manipulation système détectée (root, Magisk/LSPosed/Frida ou application clonée)$detailHint. Le pointage sécurisé est bloqué sur cet appareil.",
         details: {
           'reasons': reasons,
           'cloned': native['isClonedApp'] == true,
