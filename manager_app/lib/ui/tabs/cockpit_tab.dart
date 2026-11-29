@@ -17,6 +17,9 @@ class CockpitTab extends StatefulWidget {
   final void Function(DateTime start, DateTime end) onCustomRangeChanged;
   final VoidCallback onOpenSecurityFraudDrawer;
   final VoidCallback onOpenRelevesDrawer;
+  final VoidCallback onQuickAddEmployee;
+  final VoidCallback onQuickAddSite;
+  final VoidCallback onQuickBroadcast;
 
   const CockpitTab({
     super.key,
@@ -33,6 +36,9 @@ class CockpitTab extends StatefulWidget {
     required this.onCustomRangeChanged,
     required this.onOpenSecurityFraudDrawer,
     required this.onOpenRelevesDrawer,
+    required this.onQuickAddEmployee,
+    required this.onQuickAddSite,
+    required this.onQuickBroadcast,
   });
 
   @override
@@ -262,6 +268,53 @@ class _CockpitTabState extends State<CockpitTab> {
 
         const SizedBox(height: 12),
 
+        // Actions Rapides 4 cartes (Parité 100% /maquette-gerant)
+        Row(
+          children: [
+            Expanded(
+              child: _quickActionCard(
+                icon: Icons.people_alt_outlined,
+                iconBg: const Color(0xFFEFF6FF),
+                iconColor: const Color(0xFF1D4ED8),
+                label: '+ Employé',
+                onTap: widget.onQuickAddEmployee,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _quickActionCard(
+                icon: Icons.apartment_rounded,
+                iconBg: const Color(0xFFECFDF5),
+                iconColor: const Color(0xFF059669),
+                label: '+ Site',
+                onTap: widget.onQuickAddSite,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _quickActionCard(
+                icon: Icons.send_rounded,
+                iconBg: const Color(0xFFFFFBEB),
+                iconColor: const Color(0xFFD97706),
+                label: 'Alerte Push',
+                onTap: widget.onQuickBroadcast,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _quickActionCard(
+                icon: Icons.assessment_outlined,
+                iconBg: const Color(0xFFEEF2FF),
+                iconColor: const Color(0xFF4F46E5),
+                label: 'Relevés RH',
+                onTap: widget.onOpenRelevesDrawer,
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 12),
+
         // Sélecteur Date Mode + Bouton Relevés
         Row(
           children: [
@@ -362,6 +415,52 @@ class _CockpitTabState extends State<CockpitTab> {
         else
           ...filteredLogs.map((log) => _buildPunchCard(context, log)),
       ],
+    );
+  }
+
+  Widget _quickActionCard({
+    required IconData icon,
+    required Color iconBg,
+    required Color iconColor,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF0F172A).withValues(alpha: 0.03),
+              blurRadius: 8,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(color: iconBg, borderRadius: BorderRadius.circular(11)),
+              child: Icon(icon, color: iconColor, size: 17),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Color(0xFF1E293B), fontSize: 10, fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

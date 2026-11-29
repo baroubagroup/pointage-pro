@@ -41,6 +41,8 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
 
   bool _loading = true;
   bool _refreshing = false;
+  int _quickAddEmpTrigger = 0;
+  int _quickAddSiteTrigger = 0;
 
   Map<String, dynamic>? _org;
   List<Map<String, dynamic>> _sites = [];
@@ -1007,10 +1009,20 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                             },
                             onOpenSecurityFraudDrawer: _openSecurityDrawer,
                             onOpenRelevesDrawer: _openRelevesDrawer,
+                            onQuickAddEmployee: () => setState(() {
+                              _activeTab = 'equipe';
+                              _quickAddEmpTrigger++;
+                            }),
+                            onQuickAddSite: () => setState(() {
+                              _activeTab = 'sites';
+                              _quickAddSiteTrigger++;
+                            }),
+                            onQuickBroadcast: _openBroadcastModal,
                           ),
                         'sites' => SitesTab(
                             session: _session,
                             sites: _sites,
+                            quickAddTrigger: _quickAddSiteTrigger,
                             onRefresh: () => _loadData(),
                             onToast: _toast,
                           ),
@@ -1020,6 +1032,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                             sites: _sites,
                             schedules: _schedules,
                             admissionPolicy: admPolicy,
+                            quickAddTrigger: _quickAddEmpTrigger,
                             onOpenFlashKit: _openFlashKitModal,
                             onRefresh: () => _loadData(),
                             onToast: _toast,

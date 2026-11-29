@@ -18,6 +18,7 @@ class PersonnelTab extends StatefulWidget {
   final VoidCallback onOpenFlashKit;
   final Future<void> Function() onRefresh;
   final void Function(String msg) onToast;
+  final int quickAddTrigger;
 
   const PersonnelTab({
     super.key,
@@ -29,6 +30,7 @@ class PersonnelTab extends StatefulWidget {
     required this.onOpenFlashKit,
     required this.onRefresh,
     required this.onToast,
+    this.quickAddTrigger = 0,
   });
 
   @override
@@ -38,6 +40,28 @@ class PersonnelTab extends StatefulWidget {
 class _PersonnelTabState extends State<PersonnelTab> {
   final _api = ManagerApiService();
   String _searchQuery = '';
+  int _handledTrigger = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkQuickAdd();
+  }
+
+  @override
+  void didUpdateWidget(covariant PersonnelTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _checkQuickAdd();
+  }
+
+  void _checkQuickAdd() {
+    if (widget.quickAddTrigger > _handledTrigger) {
+      _handledTrigger = widget.quickAddTrigger;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openEmployeeModal();
+      });
+    }
+  }
 
   Future<void> _openEmployeeModal([Map<String, dynamic>? emp]) async {
     final nameCtrl = TextEditingController(text: emp?['full_name']?.toString() ?? '');
@@ -376,24 +400,62 @@ class _PersonnelTabState extends State<PersonnelTab> {
 
   Future<void> _openImportExcelModal() async {
     try {
+      // Sur Android (OEM / SAF), FileType.custom échoue souvent sur les filtres MIME Excel/CSV :
+      // on utilise FileType.any puis on vérifie l'extension et l'en-tête binaire (PK / BIFF).
       final picked = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['xlsx', 'csv'],
+        type: FileType.any,
       );
-      if (picked == null || picked.path == null) return;
-      final file = File(picked.path!);
-      final ext = (picked.extension ?? '').toLowerCase();
+      if (picked == null) return;
+
+      Uint8List bytes;
+      try {
+        bytes = await picked.readAsBytes();
+      } catch (_) {
+        if (picked.path == null || picked.path!.isEmpty) {
+          widget.onToast('Impossible d\'accéder au contenu du fichier sélectionné.');
+          return;
+        }
+        bytes = await File(picked.path!).readAsBytes();
+      }
+      if (bytes.isEmpty && picked.path != null && picked.path!.isNotEmpty) {
+        bytes = await File(picked.path!).readAsBytes();
+      }
+      if (bytes.isEmpty) {
+        widget.onToast('Le fichier sélectionné est vide.');
+        return;
+      }
+
+      final fileName = picked.name;
+      final dotIdx = fileName.lastIndexOf('.');
+      final extFromName = dotIdx >= 0 ? fileName.substring(dotIdx + 1).toLowerCase().trim() : '';
+      final ext = extFromName.isNotEmpty ? extFromName : (picked.extension ?? '').toLowerCase().trim();
+
+      final bool isLegacyXls = bytes.length >= 4 &&
+          bytes[0] == 0xD0 &&
+          bytes[1] == 0xCF &&
+          bytes[2] == 0x11 &&
+          bytes[3] == 0xE0;
+      if (isLegacyXls || ext == 'xls') {
+        widget.onToast('Ancien format .xls (Excel 97-2003) non supporté : enregistrez-le en .xlsx ou .csv.');
+        return;
+      }
+
+      final bool isXlsxZip = bytes.length >= 2 && bytes[0] == 0x50 && bytes[1] == 0x4B;
       final List<List<String>> allRows = [];
 
-      if (ext == 'csv') {
-        final lines = const LineSplitter().convert(await file.readAsString());
+      if (ext == 'csv' || ext == 'txt' || (!isXlsxZip && ext != 'xlsx')) {
+        if (ext != 'csv' && ext != 'txt' && ext.isNotEmpty && ext != 'xlsx') {
+          widget.onToast('Format ".$ext" non pris en charge. Choisissez un fichier .xlsx ou .csv.');
+          return;
+        }
+        final content = utf8.decode(bytes, allowMalformed: true);
+        final lines = const LineSplitter().convert(content);
         for (final line in lines) {
           if (line.trim().isEmpty) continue;
           final sep = line.contains(';') ? ';' : (line.contains('\t') ? '\t' : ',');
           allRows.add(line.split(sep).map((c) => c.trim().replaceAll('"', '')).toList());
         }
       } else {
-        final bytes = await file.readAsBytes();
         final workbook = xls.Excel.decodeBytes(bytes);
         if (workbook.tables.isNotEmpty) {
           final sheet = workbook.tables[workbook.tables.keys.first]!;

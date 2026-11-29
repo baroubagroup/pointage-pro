@@ -19,6 +19,7 @@ class SitesTab extends StatefulWidget {
   final List<Map<String, dynamic>> sites;
   final Future<void> Function() onRefresh;
   final void Function(String msg) onToast;
+  final int quickAddTrigger;
 
   const SitesTab({
     super.key,
@@ -26,6 +27,7 @@ class SitesTab extends StatefulWidget {
     required this.sites,
     required this.onRefresh,
     required this.onToast,
+    this.quickAddTrigger = 0,
   });
 
   @override
@@ -35,6 +37,28 @@ class SitesTab extends StatefulWidget {
 class _SitesTabState extends State<SitesTab> {
   final _api = ManagerApiService();
   String? _confirmDeleteId;
+  int _handledTrigger = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkQuickAdd();
+  }
+
+  @override
+  void didUpdateWidget(covariant SitesTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _checkQuickAdd();
+  }
+
+  void _checkQuickAdd() {
+    if (widget.quickAddTrigger > _handledTrigger) {
+      _handledTrigger = widget.quickAddTrigger;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openSiteModal();
+      });
+    }
+  }
 
   Future<void> _openSiteModal([Map<String, dynamic>? site]) async {
     final nameCtrl = TextEditingController(text: site?['name']?.toString() ?? '');
