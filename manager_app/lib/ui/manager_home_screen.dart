@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/manager_api_service.dart';
+import '../services/manager_push_service.dart';
 import '../services/manager_reminder_service.dart';
 import 'manager_login_screen.dart';
 import 'manager_qr_pdf_helper.dart';
@@ -50,17 +51,27 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
   List<Map<String, dynamic>> _auditLogs = [];
   Map<String, dynamic> _fraudSummary = {'suspects': [], 'critical_count': 0, 'moderate_count': 0, 'total_events': 0};
   Timer? _autoTimer;
+  StreamSubscription<Map<String, dynamic>>? _fcmSub;
 
   @override
   void initState() {
     super.initState();
     _session = widget.session;
+    ManagerPushService().syncManagerSubscription(_session.orgId);
+    _fcmSub = ManagerPushService().foregroundEventStream.listen((evt) {
+      if (!mounted) return;
+      _loadData(silent: true);
+      if (evt['opened'] == true && evt['type'] == 'NEW_JUSTIFICATION') {
+        setState(() => _activeTab = 'justifs');
+      }
+    });
     _loadData();
     _autoTimer = Timer.periodic(const Duration(seconds: 18), (_) => _loadData(silent: true));
   }
 
   @override
   void dispose() {
+    _fcmSub?.cancel();
     _autoTimer?.cancel();
     super.dispose();
   }

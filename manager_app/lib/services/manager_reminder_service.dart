@@ -51,11 +51,36 @@ class ManagerReminderService {
       final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
       await androidPlugin?.requestNotificationsPermission();
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          'pointagepro_urgent_alerts',
+          'Alertes Direction & Arbitrages',
+          description: 'Notifications push prioritaires pour le Gérant Watillo',
+          importance: Importance.max,
+          playSound: true,
+          enableVibration: true,
+        ),
+      );
 
       _initialized = true;
     } catch (e) {
       debugPrint('Avertissement ManagerReminderService init: $e');
     }
+  }
+
+  Future<void> showInstantAlert({
+    required String title,
+    required String body,
+  }) async {
+    if (!_initialized) await initialize();
+    try {
+      await _plugin.show(
+        id: DateTime.now().millisecondsSinceEpoch & 0x7fffffff,
+        title: title,
+        body: body,
+        notificationDetails: const NotificationDetails(android: _alertChannel),
+      );
+    } catch (_) {}
   }
 
   int _parseMin(String? hhmm, int fallback) {
