@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updated_at": "2026-11-29T15:15:00Z",
+  "updated_at": "2026-11-29T16:45:00Z",
   "supabase_url": "https://ylrnxuphtaoazlhlmnsd.supabase.co",
   "supabase_anon_key": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlscm54dXBodGFvYXpsaGxtbnNkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYzMDc3NDgsImV4cCI6MjEwMTg4Mzc0OH0._F9Kr-vgD_nahWhVfYJDhP8xRhDw_HyukIHWw5yOC8g",
   "api_base_url": "https://pointage-pro.vercel.app",
@@ -18,13 +18,22 @@
     "minSupportedVersion": "1.0.0",
     "isUpdateRequired": false,
     "releaseDate": "2026-11-29",
-    "apkDownloadUrl": "https://pointage-pro.vercel.app/api/app/download",
-    "apkDirectUrl": "https://pointage-pro.vercel.app/apk/pointagepro-enterprise-v1.1.0.apk",
+    "apkDownloadUrl": "https://pointage-pro.vercel.app/api/app/download?app=employe",
+    "apkDirectUrl": "https://pointage-pro.vercel.app/apk/watillo-employe.apk",
     "changelog": [
       "Notifications push urgent alerts avec canal Android dédié haute priorité",
       "Annonces direction longues entièrement défilables (scroll fluide)",
       "Reconnaissance faciale ML Kit optimisée (luminosité extérieure & assistance collègue)",
       "Vérification de mise à jour résiliente multi-réseaux"
     ]
+  },
+  "managerApp": {
+    "name": "Watillo Gérant (Application Dirigeant)",
+    "package": "com.barouba.watillo_gerant",
+    "currentVersion": "1.0.0",
+    "versionCode": 1,
+    "releaseDate": "2026-11-29",
+    "apkDownloadUrl": "https://pointage-pro.vercel.app/api/app/download?app=gerant",
+    "apkDirectUrl": "https://pointage-pro.vercel.app/apk/watillo-gerant.apk"
   }
 }

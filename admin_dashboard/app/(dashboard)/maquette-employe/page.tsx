@@ -52,9 +52,17 @@ export default function MaquetteEmployePage() {
   const [latestBroadcast, setLatestBroadcast] = useState<any | null>(null);
 
   const [employees, setEmployees] = useState<any[]>([]);
+  const [schedules, setSchedules] = useState<any[]>([]);
+  const [scheduleOverridesMap, setScheduleOverridesMap] = useState<Record<string, any>>({});
+  const [missions, setMissions] = useState<any[]>([]);
+  const [establishmentCoords, setEstablishmentCoords] = useState<{ id?: string; lat: number; lon: number }>({
+    lat: 11.247051,
+    lon: -4.291915,
+  });
   const [selectedEmpId, setSelectedEmpId] = useState<string>('');
   const [punches, setPunches] = useState<any[]>([]);
   const [justifications, setJustifications] = useState<any[]>([]);
+  const [liveSyncMode, setLiveSyncMode] = useState<boolean>(false);
 
   // État interactif du simulateur employé
   const [workPhase, setWorkPhase] = useState<WorkPhase>('notArrived');
@@ -67,9 +75,7 @@ export default function MaquetteEmployePage() {
   const [isInZone, setIsInZone] = useState(true);
   const [distanceMeters, setDistanceMeters] = useState(14);
   const [wifiConnected, setWifiConnected] = useState(true);
-  const [nowClock, setNowClock] = useState(() =>
-    new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-  );
+  const [nowClock, setNowClock] = useState('--:--:--');
 
   // Modales interactives
   const [showJustifModal, setShowJustifModal] = useState(false);
@@ -90,11 +96,13 @@ export default function MaquetteEmployePage() {
   };
 
   useEffect(() => {
-    const id = setInterval(() => {
+    const tick = () => {
       setNowClock(
         new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       );
-    }, 1000);
+    };
+    tick();
+    const id = setInterval(tick, 1000);
     return () => clearInterval(id);
   }, []);
 
@@ -113,7 +121,7 @@ export default function MaquetteEmployePage() {
           .maybeSingle();
 
         if (org) {
-          setOrgName(org.name || 'PointagePro');
+          setOrgName(org.name || 'Watillo');
           setOrgCode(org.org_code || 'ORG-PRO');
           setDemoOrgInput(org.org_code || 'ORG-PRO');
           const sc = (org.security_config || {}) as Record<string, any>;
@@ -121,15 +129,42 @@ export default function MaquetteEmployePage() {
           if (sc.admission_policy) setAdmissionPolicy(sc.admission_policy);
           if (Array.isArray(sc.holidays)) setHolidays(sc.holidays);
           if (sc.latest_broadcast) setLatestBroadcast(sc.latest_broadcast);
+          if (sc.schedule_day_overrides && typeof sc.schedule_day_overrides === 'object') {
+            setScheduleOverridesMap(sc.schedule_day_overrides);
+          }
+          if (Array.isArray(sc.missions)) {
+            setMissions(sc.missions);
+          }
         }
+
+        const { data: ests } = await supabase
+          .from('pointage_establishments')
+          .select('id, latitude, longitude')
+          .eq('org_id', targetOrgId)
+          .eq('is_active', true)
+          .limit(1);
+        if (ests && ests.length > 0) {
+          setEstablishmentCoords({
+            id: ests[0].id,
+            lat: Number(ests[0].latitude) || 11.247051,
+            lon: Number(ests[0].longitude) || -4.291915,
+          });
+        }
+
+        const { data: scheds } = await supabase
+          .from('pointage_schedules')
+          .select('*')
+          .eq('org_id', targetOrgId)
+          .eq('is_active', true);
+        if (scheds) setSchedules(scheds);
 
         const { data: emps } = await supabase
           .from('pointage_employees')
-          .select('id, full_name, employee_matricule, role, is_enrolled, device_model, face_update_count, default_establishment_id, pointage_establishments(name)')
+          .select('id, full_name, employee_matricule, role, is_enrolled, device_model, face_update_count, default_establishment_id, schedule_id, pointage_establishments(name)')
           .eq('org_id', targetOrgId)
           .eq('is_active', true)
           .order('full_name')
-          .limit(20);
+          .limit(30);
 
         if (emps && emps.length > 0) {
           setEmployees(emps);
@@ -138,20 +173,20 @@ export default function MaquetteEmployePage() {
 
         const { data: logs } = await supabase
           .from('pointage_logs')
-          .select('id, punch_type, recorded_at, distance_to_site_meters, status, employee_id')
+          .select('id, punch_type, recorded_at_utc, distance_to_site_meters, status, employee_id')
           .eq('org_id', targetOrgId)
-          .order('recorded_at', { ascending: false })
-          .limit(15);
+          .order('recorded_at_utc', { ascending: false })
+          .limit(80);
         if (logs) setPunches(logs);
 
         const empIds = (emps || []).map((e: any) => e.id);
         if (empIds.length > 0) {
           const { data: justs } = await supabase
             .from('pointage_justifications')
-            .select('id, reason_text, status, created_at, employee_id')
+            .select('id, reason_text, status, created_at, employee_id, review_notes')
             .in('employee_id', empIds)
             .order('created_at', { ascending: false })
-            .limit(12);
+            .limit(40);
           if (justs) setJustifications(justs);
         }
       } catch {
@@ -182,58 +217,259 @@ export default function MaquetteEmployePage() {
       : parts[0].slice(0, 2).toUpperCase();
   }, [currentEmp.full_name]);
 
-  const handleSimulatePunch = () => {
+  const empPunches = useMemo(() => {
+    if (!selectedEmpId) return punches;
+    return punches.filter((p) => p.employee_id === selectedEmpId);
+  }, [punches, selectedEmpId]);
+
+  const empJustifications = useMemo(() => {
+    if (!selectedEmpId) return justifications;
+    return justifications.filter((j) => j.employee_id === selectedEmpId);
+  }, [justifications, selectedEmpId]);
+
+  const activeMissionToday = useMemo(() => {
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    return missions.find((m) => {
+      const start = String(m.start_date || '').slice(0, 10);
+      const end = String(m.end_date || start).slice(0, 10);
+      if (!start || todayKey < start || todayKey > end) return false;
+      if (m.assign_all) return true;
+      const ids = Array.isArray(m.employee_ids) ? m.employee_ids.map(String) : [];
+      return ids.includes(String(currentEmp.id));
+    }) || null;
+  }, [missions, currentEmp.id]);
+
+  const effectiveSchedule = useMemo(() => {
+    const baseSched = schedules.find((s) => s.id === currentEmp.schedule_id) || schedules[0] || null;
+    const jsDay = new Date().getDay();
+    const isoDay = jsDay === 0 ? 7 : jsDay;
+    const ov = baseSched?.id && scheduleOverridesMap[baseSched.id] ? scheduleOverridesMap[baseSched.id][isoDay] : null;
+    const m = activeMissionToday;
+    const cat = String(baseSched?.category || 'Fractionné');
+    const trackArrival = m ? m.track_arrival !== false : (ov?.track_arrival ?? (cat !== 'Départ seul'));
+    const trackDeparture = m ? m.track_departure !== false : (ov?.track_departure ?? (cat !== 'Arrivée seule'));
+    const hasBreak = m
+      ? Boolean(m.has_break)
+      : ov
+        ? Boolean(ov.has_break)
+        : (cat !== 'Continu' && trackArrival && trackDeparture && Boolean(baseSched?.lunch_start || cat === 'Fractionné'));
+    return {
+      siteLabel: m?.site_name || currentEmp.pointage_establishments?.name || 'Siège Principal',
+      start: m?.morning_start || ov?.morning_start || (baseSched?.morning_start ? String(baseSched.morning_start).slice(0, 5) : '07:30'),
+      end: m?.afternoon_end || ov?.afternoon_end || (baseSched?.afternoon_end ? String(baseSched.afternoon_end).slice(0, 5) : '17:30'),
+      trackArrival,
+      trackDeparture,
+      hasBreak,
+      missionTitle: m?.title || null,
+    };
+  }, [schedules, scheduleOverridesMap, currentEmp, activeMissionToday]);
+
+  // Synchronise automatiquement la timeline du jour depuis les vrais pointages du jour
+  useEffect(() => {
+    const todayStr = new Date().toDateString();
+    const todayLogs = [...empPunches]
+      .filter((p) => new Date(p.recorded_at_utc).toDateString() === todayStr)
+      .sort((a, b) => new Date(a.recorded_at_utc).getTime() - new Date(b.recorded_at_utc).getTime());
+
+    if (todayLogs.length === 0) {
+      setDayTimeline({});
+      setWorkPhase('notArrived');
+      return;
+    }
+
+    const nextTimeline: { checkIn?: string; breakStart?: string; breakEnd?: string; checkOut?: string } = {};
+    for (const log of todayLogs) {
+      const hhmm = new Date(log.recorded_at_utc).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+      const pt = String(log.punch_type || '');
+      if (pt === 'checkIn') nextTimeline.checkIn = hhmm;
+      else if (pt === 'breakStart') nextTimeline.breakStart = hhmm;
+      else if (pt === 'breakEnd') nextTimeline.breakEnd = hhmm;
+      else if (pt === 'checkOut') nextTimeline.checkOut = hhmm;
+    }
+    setDayTimeline(nextTimeline);
+
+    if (nextTimeline.checkOut) setWorkPhase('completed');
+    else if (nextTimeline.breakStart && !nextTimeline.breakEnd) setWorkPhase('onBreak');
+    else if (nextTimeline.checkIn) setWorkPhase('working');
+    else setWorkPhase('notArrived');
+  }, [empPunches]);
+
+  const handleSimulatePunch = async () => {
     if (!isInZone) {
       showToast('⚠️ Hors zone GPS : rapprochez-vous du site ou justifiez votre absence.');
       return;
     }
-    const hhmm = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    const now = new Date();
+    const hhmm = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    let nextPunchType: 'checkIn' | 'breakStart' | 'breakEnd' | 'checkOut' | 'reset' = 'checkIn';
+
     if (workPhase === 'notArrived') {
-      setWorkPhase('working');
-      setDayTimeline({ checkIn: hhmm });
-      showToast(`✅ Arrivée enregistrée à ${hhmm} (GPS + Wi-Fi certifiés)`);
-    } else if (workPhase === 'working' && !dayTimeline.breakStart) {
-      setWorkPhase('onBreak');
-      setDayTimeline((p) => ({ ...p, breakStart: hhmm }));
-      showToast(`☕ Départ en pause enregistré à ${hhmm}`);
+      nextPunchType = effectiveSchedule.trackArrival ? 'checkIn' : 'checkOut';
+    } else if (workPhase === 'working' && effectiveSchedule.hasBreak && !dayTimeline.breakStart) {
+      nextPunchType = 'breakStart';
     } else if (workPhase === 'onBreak') {
-      setWorkPhase('working');
-      setDayTimeline((p) => ({ ...p, breakEnd: hhmm }));
-      showToast(`⚡ Reprise de poste enregistrée à ${hhmm}`);
-    } else if (workPhase === 'working' && dayTimeline.breakEnd) {
-      setWorkPhase('completed');
-      setDayTimeline((p) => ({ ...p, checkOut: hhmm }));
-      showToast(`🏁 Fin de journée certifiée à ${hhmm}`);
+      nextPunchType = 'breakEnd';
+    } else if (workPhase === 'working' && (effectiveSchedule.trackDeparture || !effectiveSchedule.trackArrival)) {
+      nextPunchType = 'checkOut';
     } else {
+      nextPunchType = 'reset';
+    }
+
+    if (nextPunchType === 'reset') {
       setWorkPhase('notArrived');
       setDayTimeline({});
       showToast('🔄 Simulation journée réinitialisée');
+      return;
     }
+
+    if (liveSyncMode && currentEmp.id !== 'demo') {
+      try {
+        const supabase = createClient();
+        const storedOrgId = typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null;
+        if (storedOrgId) {
+          const payload = {
+            org_id: storedOrgId,
+            employee_id: currentEmp.id,
+            establishment_id: currentEmp.default_establishment_id || establishmentCoords.id || null,
+            punch_type: nextPunchType,
+            recorded_at_utc: now.toISOString(),
+            synced_at_utc: now.toISOString(),
+            is_offline_sync: false,
+            latitude: establishmentCoords.lat,
+            longitude: establishmentCoords.lon,
+            accuracy_meters: 5.0,
+            distance_to_site_meters: distanceMeters,
+            device_id: 'WEB-EMPLOYEE-PORTAL',
+            device_model: 'Watillo Espace Web Collaborateur',
+            is_mock_location: false,
+            status: 'VERIFIED',
+            flag_reasons: ['WEB_PORTAL_SYNC']
+          };
+          const { data: inserted, error } = await supabase
+            .from('pointage_logs')
+            .insert([payload])
+            .select('id, punch_type, recorded_at_utc, distance_to_site_meters, status, employee_id')
+            .single();
+          if (error) throw error;
+          if (inserted) {
+            setPunches((prev) => [inserted, ...prev]);
+          }
+        }
+      } catch (err: any) {
+        showToast(`Erreur sync Supabase : ${err?.message || 'échec'}`);
+        return;
+      }
+    } else {
+      if (nextPunchType === 'checkIn') {
+        setWorkPhase(effectiveSchedule.trackDeparture || effectiveSchedule.hasBreak ? 'working' : 'completed');
+        setDayTimeline({ checkIn: hhmm });
+      } else if (nextPunchType === 'breakStart') {
+        setWorkPhase('onBreak');
+        setDayTimeline((p) => ({ ...p, breakStart: hhmm }));
+      } else if (nextPunchType === 'breakEnd') {
+        setWorkPhase('working');
+        setDayTimeline((p) => ({ ...p, breakEnd: hhmm }));
+      } else if (nextPunchType === 'checkOut') {
+        setWorkPhase('completed');
+        setDayTimeline((p) => ({ ...p, checkOut: hhmm }));
+      }
+    }
+
+    const msgMap = {
+      checkIn: `✅ Arrivée enregistrée à ${hhmm}${liveSyncMode ? ' (Synchronisée Supabase)' : ''}`,
+      breakStart: `☕ Départ en pause enregistré à ${hhmm}`,
+      breakEnd: `⚡ Reprise de poste enregistrée à ${hhmm}`,
+      checkOut: `🏁 Fin de journée certifiée à ${hhmm}${liveSyncMode ? ' (Synchronisée Supabase)' : ''}`,
+    };
+    showToast(msgMap[nextPunchType]);
   };
 
-  const handleCloseDay = () => {
-    const hhmm = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const handleCloseDay = async () => {
+    const now = new Date();
+    const hhmm = now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    if (liveSyncMode && currentEmp.id !== 'demo') {
+      try {
+        const supabase = createClient();
+        const storedOrgId = typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null;
+        if (storedOrgId) {
+          const { data: inserted } = await supabase
+            .from('pointage_logs')
+            .insert([{
+              org_id: storedOrgId,
+              employee_id: currentEmp.id,
+              establishment_id: currentEmp.default_establishment_id || establishmentCoords.id || null,
+              punch_type: 'checkOut',
+              recorded_at_utc: now.toISOString(),
+              synced_at_utc: now.toISOString(),
+              is_offline_sync: false,
+              latitude: establishmentCoords.lat,
+              longitude: establishmentCoords.lon,
+              accuracy_meters: 5.0,
+              distance_to_site_meters: distanceMeters,
+              device_id: 'WEB-EMPLOYEE-PORTAL',
+              device_model: 'Watillo Espace Web Collaborateur',
+              is_mock_location: false,
+              status: 'VERIFIED',
+              flag_reasons: ['WEB_PORTAL_SYNC']
+            }])
+            .select('id, punch_type, recorded_at_utc, distance_to_site_meters, status, employee_id')
+            .single();
+          if (inserted) setPunches((prev) => [inserted, ...prev]);
+        }
+      } catch {}
+    }
     setWorkPhase('completed');
     setDayTimeline((p) => ({ ...p, checkOut: hhmm }));
     showToast(`🏁 Fin de journée certifiée à ${hhmm}`);
   };
 
-  const handleCreateDemoJustif = (e: React.FormEvent) => {
+  const handleCreateDemoJustif = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!justifText.trim()) return;
-    setJustifications((prev) => [
-      {
-        id: `demo-${Date.now()}`,
-        reason_text: `[${justifCategory}] ${justifText.trim()}`,
-        status: 'PENDING',
-        created_at: new Date().toISOString()
-      },
-      ...prev
-    ]);
+    const reasonText = `[${justifCategory}] ${justifText.trim()}`;
+    const storedOrgId = typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null;
+
+    if (liveSyncMode && currentEmp.id !== 'demo' && storedOrgId) {
+      try {
+        const supabase = createClient();
+        const { data: inserted, error } = await supabase
+          .from('pointage_justifications')
+          .insert([{
+            org_id: storedOrgId,
+            employee_id: currentEmp.id,
+            reason_text: reasonText,
+            status: 'PENDING',
+          }])
+          .select('id, reason_text, status, created_at, employee_id, review_notes')
+          .single();
+        if (error) throw error;
+        if (inserted) setJustifications((prev) => [inserted, ...prev]);
+      } catch (err: any) {
+        showToast(`Erreur envoi justification : ${err?.message || 'échec'}`);
+        return;
+      }
+    } else {
+      setJustifications((prev) => [
+        {
+          id: `demo-${Date.now()}`,
+          employee_id: currentEmp.id,
+          reason_text: reasonText,
+          status: 'PENDING',
+          created_at: new Date().toISOString()
+        },
+        ...prev
+      ]);
+    }
+
     setJustifText('');
     setShowJustifModal(false);
     setActiveTab('activite');
-    showToast('📩 Justification transmise à votre Gérant (visible dans Arbitrage)');
+    showToast(
+      liveSyncMode
+        ? '📩 Justification enregistrée dans Supabase et transmise au Gérant !'
+        : '📩 Justification simulée transmise (activez "Mode Live Cloud" pour enregistrer)'
+    );
   };
 
   const progressPct =
@@ -323,6 +559,17 @@ export default function MaquetteEmployePage() {
           )}
           <button
             type="button"
+            onClick={() => setLiveSyncMode((m) => !m)}
+            className={`px-2.5 py-1 rounded-lg font-bold border cursor-pointer transition ${
+              liveSyncMode
+                ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
+                : 'bg-slate-100 text-slate-700 border-slate-300'
+            }`}
+          >
+            {liveSyncMode ? '🟢 Mode Live Cloud (Écrit sur Supabase)' : '🧪 Mode Démo Simulateur'}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               const next = !isInZone;
               setIsInZone(next);
@@ -372,7 +619,7 @@ export default function MaquetteEmployePage() {
           /* ===================== VUE CONNEXION / ENRÔLEMENT SIMPLIFIÉ ===================== */
           <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#F4F7FD]">
             {/* Hero Bleu Royal identique Maquette Gérant */}
-            <div className="bg-linear-to-br from-[#1D4ED8] via-[#2563EB] to-[#3B82F6] rounded-3xl p-5 text-white text-center space-y-2 shadow-lg shadow-blue-500/25">
+            <div className="bg-gradient-to-br from-[#1D4ED8] via-[#2563EB] to-[#3B82F6] rounded-3xl p-5 text-white text-center space-y-2 shadow-lg shadow-blue-500/25">
               <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 mx-auto flex items-center justify-center shadow-sm">
                 <WatilloLogo className="w-8 h-8" color="#FFFFFF" accentColor="#10B981" />
               </div>
@@ -612,10 +859,10 @@ export default function MaquetteEmployePage() {
                   {/* PARTIE HAUTE : CONTEXTE RAPIDE + TIMELINE 4 TEMPS */}
                   <div className="space-y-2.5">
                     {/* Bandeau Horloge + Géofence compact */}
-                    <div className="bg-linear-to-r from-[#1D4ED8] via-[#2563EB] to-[#3B82F6] rounded-3xl px-4 py-3 text-white shadow-md shadow-blue-500/20 flex items-center justify-between gap-2">
+                    <div className="bg-gradient-to-r from-[#1D4ED8] via-[#2563EB] to-[#3B82F6] rounded-3xl px-4 py-3 text-white shadow-md shadow-blue-500/20 flex items-center justify-between gap-2">
                       <div>
                         <span className="text-[9px] uppercase tracking-wider text-blue-100 font-bold block">
-                          Horloge Satellite • {currentEmp.pointage_establishments?.name || 'Siège Principal'}
+                          Horloge Satellite • {effectiveSchedule.siteLabel}
                         </span>
                         <span className="font-mono font-black text-xl tracking-tight leading-tight block">
                           {nowClock}
@@ -637,37 +884,61 @@ export default function MaquetteEmployePage() {
                       </div>
                     </div>
 
-                    {/* Timeline 4 Temps du Jour */}
+                    {effectiveSchedule.missionTitle && (
+                      <div className="px-3 py-2 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-900 flex items-center justify-between text-[11px]">
+                        <span className="font-black">🎯 Mission du jour : {effectiveSchedule.missionTitle}</span>
+                        <span className="font-mono text-[10px] font-bold">{effectiveSchedule.start}–{effectiveSchedule.end}</span>
+                      </div>
+                    )}
+
+                    {/* Timeline Dynamique Adaptée à l'Emploi du Temps */}
                     <div className="bg-white border border-slate-200/90 rounded-3xl p-3 space-y-2 shadow-xs">
                       <div className="flex items-center justify-between px-0.5">
                         <span className="text-[11px] font-black text-slate-900 flex items-center gap-1.5">
                           <Clock className="w-3.5 h-3.5 text-[#1D4ED8]" />
-                          Ma Journée en Direct (4 Temps)
+                          Ma Journée en Direct ({effectiveSchedule.hasBreak ? '4 Temps' : (effectiveSchedule.trackArrival && effectiveSchedule.trackDeparture ? '2 Temps' : '1 Temps')})
                         </span>
-                        <span className="text-[10px] font-bold text-slate-400">07h30 – 17h30</span>
+                        <span className="text-[10px] font-bold text-slate-400">
+                          {effectiveSchedule.start} – {effectiveSchedule.end}
+                        </span>
                       </div>
-                      <div className="grid grid-cols-4 gap-1.5 text-center">
-                        {[
-                          { label: 'Arrivée', val: dayTimeline.checkIn },
-                          { label: 'Pause', val: dayTimeline.breakStart },
-                          { label: 'Reprise', val: dayTimeline.breakEnd },
-                          { label: 'Départ', val: dayTimeline.checkOut }
-                        ].map((slot) => (
+                      {(() => {
+                        const slots = [
+                          ...(effectiveSchedule.trackArrival ? [{ label: 'Arrivée', val: dayTimeline.checkIn }] : []),
+                          ...(effectiveSchedule.hasBreak
+                            ? [
+                                { label: 'Pause', val: dayTimeline.breakStart },
+                                { label: 'Reprise', val: dayTimeline.breakEnd },
+                              ]
+                            : []),
+                          ...(effectiveSchedule.trackDeparture || !effectiveSchedule.trackArrival
+                            ? [{ label: 'Départ', val: dayTimeline.checkOut }]
+                            : []),
+                        ];
+                        return (
                           <div
-                            key={slot.label}
-                            className={`py-2 px-1 rounded-2xl border transition ${
-                              slot.val
-                                ? 'bg-emerald-50/80 border-emerald-200 text-emerald-800'
-                                : 'bg-slate-50 border-slate-100 text-slate-400'
+                            className={`grid gap-1.5 text-center ${
+                              slots.length === 4 ? 'grid-cols-4' : slots.length === 2 ? 'grid-cols-2' : 'grid-cols-1'
                             }`}
                           >
-                            <span className="text-[8.5px] font-bold uppercase block">{slot.label}</span>
-                            <span className="font-mono font-black text-xs mt-0.5 block">
-                              {slot.val || '--:--'}
-                            </span>
+                            {slots.map((slot) => (
+                              <div
+                                key={slot.label}
+                                className={`py-2 px-1 rounded-2xl border transition ${
+                                  slot.val
+                                    ? 'bg-emerald-50/80 border-emerald-200 text-emerald-800'
+                                    : 'bg-slate-50 border-slate-100 text-slate-400'
+                                }`}
+                              >
+                                <span className="text-[8.5px] font-bold uppercase block">{slot.label}</span>
+                                <span className="font-mono font-black text-xs mt-0.5 block">
+                                  {slot.val || '--:--'}
+                                </span>
+                              </div>
+                            ))}
                           </div>
-                        ))}
-                      </div>
+                        );
+                      })()}
                     </div>
 
                     {/* Raccourcis compacts */}
@@ -730,11 +1001,11 @@ export default function MaquetteEmployePage() {
 
                     <h3 className="font-black text-base text-slate-900 tracking-tight">
                       {workPhase === 'notArrived'
-                        ? 'Pointer mon Arrivée'
-                        : workPhase === 'working' && dayTimeline.breakEnd
-                          ? 'Pointer mon Départ (Sortie)'
+                        ? (effectiveSchedule.trackArrival ? 'Pointer mon Arrivée' : 'Pointer mon Départ')
+                        : workPhase === 'working' && effectiveSchedule.hasBreak && !dayTimeline.breakEnd
+                          ? 'Départ Pause Déjeuner'
                           : workPhase === 'working'
-                            ? 'Départ Pause Déjeuner'
+                            ? 'Pointer mon Départ (Sortie)'
                             : workPhase === 'onBreak'
                               ? 'Reprise de Poste'
                               : 'Journée Terminée • Réinitialiser'}
@@ -763,17 +1034,17 @@ export default function MaquetteEmployePage() {
                               : 'border-[#60A5FA] bg-[#DBEAFE]/70'
                         }`}
                       />
-                      {/* Bouton Empreinte Tactile Géant Bleu PointagePro */}
+                      {/* Bouton Empreinte Tactile Géant Bleu Watillo */}
                       <button
                         type="button"
                         onClick={handleSimulatePunch}
                         aria-label="Poser le pouce pour pointer"
                         className={`relative z-10 w-36 h-36 rounded-full flex flex-col items-center justify-center transition-all duration-200 hover:scale-105 active:scale-90 cursor-pointer border-4 shadow-2xl ${
                           !isInZone
-                            ? 'bg-linear-to-br from-rose-50 to-rose-100 border-rose-500 text-rose-600 shadow-rose-500/25'
+                            ? 'bg-gradient-to-br from-rose-50 to-rose-100 border-rose-500 text-rose-600 shadow-rose-500/25'
                             : workPhase === 'completed'
-                              ? 'bg-linear-to-br from-slate-100 to-slate-200 border-slate-500 text-slate-600 shadow-slate-500/20'
-                              : 'bg-linear-to-br from-[#EFF6FF] via-[#DBEAFE] to-[#BFDBFE] border-[#1D4ED8] text-[#1D4ED8] shadow-[0_14px_34px_rgba(29,78,216,0.32)]'
+                              ? 'bg-gradient-to-br from-slate-100 to-slate-200 border-slate-500 text-slate-600 shadow-slate-500/20'
+                              : 'bg-gradient-to-br from-[#EFF6FF] via-[#DBEAFE] to-[#BFDBFE] border-[#1D4ED8] text-[#1D4ED8] shadow-[0_14px_34px_rgba(29,78,216,0.32)]'
                         }`}
                       >
                         <WatilloLogo className="w-20 h-20 drop-shadow-xs" color="currentColor" accentColor={isInZone ? '#10B981' : '#BE123C'} />
@@ -782,10 +1053,10 @@ export default function MaquetteEmployePage() {
                             ? 'Hors Zone'
                             : workPhase === 'notArrived'
                               ? 'Pointer'
-                              : workPhase === 'working' && dayTimeline.breakEnd
-                                ? 'Sortie'
+                              : workPhase === 'working' && effectiveSchedule.hasBreak && !dayTimeline.breakEnd
+                                ? 'Pause'
                                 : workPhase === 'working'
-                                  ? 'Pause'
+                                  ? 'Sortie'
                                   : workPhase === 'onBreak'
                                     ? 'Reprise'
                                     : 'Terminé'}
@@ -815,30 +1086,30 @@ export default function MaquetteEmployePage() {
                 <div className="space-y-3 animate-fadeIn">
                   <div className="grid grid-cols-3 gap-2 text-center">
                     <div className="bg-white border border-slate-200 rounded-2xl p-3">
-                      <span className="text-[9px] font-bold text-slate-400 uppercase block">Ponctualité</span>
-                      <span className="font-black text-base text-emerald-600">98%</span>
+                      <span className="text-[9px] font-bold text-slate-400 uppercase block">Pointages</span>
+                      <span className="font-black text-base text-emerald-600">{empPunches.length}</span>
                     </div>
                     <div className="bg-white border border-slate-200 rounded-2xl p-3">
-                      <span className="text-[9px] font-bold text-slate-400 uppercase block">Semaine</span>
-                      <span className="font-black text-base text-[#1D4ED8]">38.5h</span>
+                      <span className="text-[9px] font-bold text-slate-400 uppercase block">Mode</span>
+                      <span className="font-black text-xs text-[#1D4ED8]">{liveSyncMode ? 'Live Cloud' : 'Simulateur'}</span>
                     </div>
                     <div className="bg-white border border-slate-200 rounded-2xl p-3">
-                      <span className="text-[9px] font-bold text-slate-400 uppercase block">Retards</span>
-                      <span className="font-black text-base text-amber-600">0 min</span>
+                      <span className="text-[9px] font-bold text-slate-400 uppercase block">Justifs</span>
+                      <span className="font-black text-base text-amber-600">{empJustifications.length}</span>
                     </div>
                   </div>
 
                   <div className="bg-white border border-slate-200 rounded-3xl p-3.5 space-y-2 shadow-xs">
                     <span className="font-black text-xs text-slate-900 block">
-                      Derniers Pointages Certifiés ({punches.length})
+                      Derniers Pointages Certifiés ({empPunches.length})
                     </span>
-                    {punches.length === 0 ? (
+                    {empPunches.length === 0 ? (
                       <p className="text-[11px] text-slate-400 py-4 text-center">
                         Aucun pointage enregistré récemment sur ce compte.
                       </p>
                     ) : (
                       <div className="space-y-1.5">
-                        {punches.slice(0, 6).map((p) => (
+                        {empPunches.slice(0, 6).map((p) => (
                           <div
                             key={p.id}
                             className="p-2.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between text-[11px]"
@@ -846,7 +1117,7 @@ export default function MaquetteEmployePage() {
                             <div>
                               <span className="font-extrabold text-slate-800 block">{p.punch_type}</span>
                               <span className="text-[10px] text-slate-500">
-                                {new Date(p.recorded_at).toLocaleString('fr-FR', {
+                                {new Date(p.recorded_at_utc).toLocaleString('fr-FR', {
                                   day: '2-digit',
                                   month: '2-digit',
                                   hour: '2-digit',
@@ -867,7 +1138,7 @@ export default function MaquetteEmployePage() {
                   <div className="bg-white border border-slate-200 rounded-3xl p-3.5 space-y-2 shadow-xs">
                     <div className="flex items-center justify-between">
                       <span className="font-black text-xs text-slate-900">
-                        Mes Justificatifs Envoyés ({justifications.length})
+                        Mes Justificatifs Envoyés ({empJustifications.length})
                       </span>
                       <button
                         type="button"
@@ -877,13 +1148,13 @@ export default function MaquetteEmployePage() {
                         + Justifier
                       </button>
                     </div>
-                    {justifications.length === 0 ? (
+                    {empJustifications.length === 0 ? (
                       <p className="text-[11px] text-slate-400 py-2 text-center">
                         Aucun justificatif envoyé récemment.
                       </p>
                     ) : (
                       <div className="space-y-1.5">
-                        {justifications.slice(0, 5).map((j) => (
+                        {empJustifications.slice(0, 5).map((j) => (
                           <div
                             key={j.id}
                             className="p-2.5 rounded-2xl bg-slate-50 border border-slate-100 space-y-1"
@@ -909,6 +1180,9 @@ export default function MaquetteEmployePage() {
                               </span>
                             </div>
                             <p className="text-[11px] font-semibold text-slate-800">{j.reason_text}</p>
+                            {j.review_notes && (
+                              <p className="text-[10px] font-bold text-[#1D4ED8]">Note RH : {j.review_notes}</p>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -1004,6 +1278,15 @@ export default function MaquetteEmployePage() {
                       </div>
                     )}
                   </div>
+
+                  <a
+                    href="/apk/watillo-employe.apk"
+                    download="watillo-employe.apk"
+                    className="w-full py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow-sm transition"
+                  >
+                    <Smartphone className="w-3.5 h-3.5" />
+                    <span>Télécharger App Android Watillo (.APK)</span>
+                  </a>
 
                   <button
                     type="button"

@@ -1068,7 +1068,7 @@ export default function EmployeesPage() {
             {/* En-tête */}
             <div className="flex items-start justify-between border-b border-slate-100 pb-4">
               <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-linear-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0">
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0">
                   <Wand2 className="w-6 h-6" />
                 </div>
                 <div>
@@ -1098,12 +1098,12 @@ export default function EmployeesPage() {
             </div>
 
             {/* SECTION 1 : LIEN MAGIQUE EN 1 CLIC (MAGIC LINK) */}
-            <div className="p-4 sm:p-5 bg-linear-to-br from-blue-50 via-indigo-50/50 to-white rounded-2xl border border-blue-200/80 shadow-xs space-y-3">
+            <div className="p-4 sm:p-5 bg-gradient-to-br from-blue-50 via-indigo-50/50 to-white rounded-2xl border border-blue-200/80 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-blue-600" />
                   <span className="text-xs font-black uppercase tracking-wider text-blue-900">
-                    Lien Magique d'Enrôlement Mobile
+                    Lien Magique d&apos;Enrôlement Mobile
                   </span>
                 </div>
                 <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-full">
@@ -1112,7 +1112,7 @@ export default function EmployeesPage() {
               </div>
 
               <p className="text-[11px] text-slate-600 leading-relaxed">
-                Envoyez ce lien magique par WhatsApp ou SMS. En cliquant dessus depuis son smartphone, l'application PointagePro s'ouvre et configure instantanément son compte avec son matricule et son jeton sans aucune saisie manuelle !
+                Envoyez ce lien magique par WhatsApp ou SMS. En cliquant dessus depuis son smartphone, l&apos;application Watillo s&apos;ouvre et configure instantanément son compte avec son matricule et son jeton sans aucune saisie manuelle !
               </p>
 
               {/* Champ d'affichage du lien */}

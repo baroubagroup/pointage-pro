@@ -32,7 +32,10 @@ import {
   Star,
   Quote,
   Award,
-  Briefcase
+  Briefcase,
+  Download,
+  Globe,
+  Bell
 } from 'lucide-react';
 
 export default function LandingPage() {
@@ -72,7 +75,7 @@ export default function LandingPage() {
           <span className="inline-block px-2 py-0.5 rounded-full bg-slate-950 text-amber-300 text-[10px] font-black uppercase tracking-wider">
             Nouveau
           </span>
-          <span>PointagePro Enterprise 2026.11 est déployé • Essai 14 jours 100% offert sans carte bancaire • Plafond garanti à 15 000 FCFA/mois</span>
+          <span>Watillo Enterprise 2026.11 • 2 Apps Android Natives (.APK) + Portail Web Cloud • Essai 14 jours offert</span>
           <Link href="/register" className="underline font-black hover:text-black ml-1 inline-flex items-center gap-1">
             Créer mon compte entreprise &rarr;
           </Link>
@@ -81,45 +84,52 @@ export default function LandingPage() {
 
       {/* ==================== 1. NAVIGATION PRINCIPALE ==================== */}
       <header className="sticky top-0 z-40 backdrop-blur-xl bg-[#070A12]/85 border-b border-white/10 transition-all">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4">
           
-          {/* Logo Officiel BAROUBA GROUP & Nom Produit */}
-          <Link href="/" className="flex items-center gap-3 group">
+          {/* Logo Officiel Watillo & BAROUBA GROUP */}
+          <Link href="/" className="flex items-center gap-3 group shrink-0">
             <div className="relative">
               <div className="absolute -inset-1 rounded-full bg-amber-500/30 blur-sm group-hover:bg-amber-500/50 transition" />
               <img
-                src="/barouba-group-logo.png"
-                alt="BAROUBA GROUP"
-                className="relative w-10 h-10 rounded-full object-cover ring-2 ring-amber-500/40"
+                src="/watillo-logo.png"
+                alt="Watillo Enterprise"
+                className="relative w-10 h-10 rounded-full object-cover ring-2 ring-amber-500/40 bg-white"
               />
             </div>
             <div className="flex flex-col">
-              <span className="font-black text-lg text-white tracking-tight flex items-center gap-1.5">
-                PointagePro
+              <span className="font-black text-lg text-white tracking-tight flex items-center gap-1.5 whitespace-nowrap">
+                Watillo
                 <span className="text-[10px] uppercase tracking-wider font-extrabold px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
                   Enterprise
                 </span>
               </span>
-              <span className="text-[10px] text-slate-400 font-medium">
+              <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap">
                 Par BAROUBA GROUP • Burkina Faso 🇧🇫
               </span>
             </div>
           </Link>
 
-          {/* Liens de Navigation Desktop */}
-          <nav className="hidden lg:flex items-center gap-7 text-xs font-semibold text-slate-300">
+          {/* Liens de Navigation Desktop (espacement sans chevauchement) */}
+          <nav className="hidden xl:flex items-center gap-5 text-xs font-semibold text-slate-300 whitespace-nowrap">
+            <a href="#apps-natives" className="hover:text-amber-400 transition">Apps APK</a>
             <a href="#fonctionnement" className="hover:text-amber-400 transition">Fonctionnement</a>
             <a href="#comparatif" className="hover:text-amber-400 transition">Vs Badgeuse</a>
             <a href="#metiers" className="hover:text-amber-400 transition">Secteurs</a>
-            <a href="#demo" className="hover:text-amber-400 transition">Aperçu Produit</a>
-            <a href="#technologie" className="hover:text-amber-400 transition">Technologie</a>
-            <a href="#simulateur" className="hover:text-amber-400 transition">Simulateur ROI</a>
+            <a href="#demo" className="hover:text-amber-400 transition">Aperçu</a>
+            <a href="#simulateur" className="hover:text-amber-400 transition">Rentabilité</a>
             <a href="#tarifs" className="hover:text-amber-400 transition">Tarifs</a>
             <a href="#faq" className="hover:text-amber-400 transition">FAQ</a>
           </nav>
 
           {/* Actions & Connexion */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 shrink-0 whitespace-nowrap">
+            <Link
+              href="/apk"
+              className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold text-emerald-300 hover:text-emerald-200 hover:bg-emerald-500/10 border border-emerald-500/30 transition"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Télécharger APK</span>
+            </Link>
             <Link
               href="/login"
               className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-200 hover:text-white hover:bg-white/5 border border-white/10 transition"
@@ -128,9 +138,9 @@ export default function LandingPage() {
             </Link>
             <Link
               href="/register"
-              className="hidden sm:inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 text-slate-950 hover:shadow-lg hover:shadow-amber-500/25 transition active:scale-95"
+              className="hidden sm:inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 text-slate-950 hover:shadow-lg hover:shadow-amber-500/25 transition active:scale-95"
             >
-              <span>Essai Gratuit 14 Jours</span>
+              <span>Essai 14 Jours</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
@@ -138,7 +148,7 @@ export default function LandingPage() {
       </header>
 
       {/* ==================== 2. HERO SECTION D'ÉLITE ==================== */}
-      <section className="relative overflow-hidden pt-12 pb-20 lg:pt-20 lg:pb-28">
+      <section className="relative overflow-hidden pt-12 pb-20 lg:pt-20 lg:pb-24">
         {/* Halos d'ambiance or et bleu nuit */}
         <div className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-[48rem] h-[28rem] bg-gradient-to-b from-amber-500/15 via-amber-700/5 to-transparent rounded-full blur-3xl -z-10" />
         <div className="pointer-events-none absolute top-40 -left-20 w-80 h-80 bg-blue-600/10 rounded-full blur-3xl -z-10" />
@@ -148,7 +158,7 @@ export default function LandingPage() {
           {/* Badge Haute Fiabilité */}
           <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-bold backdrop-blur-md animate-fadeIn shadow-sm shadow-amber-500/10">
             <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-            <span>Solution 100% Logicielle • Zéro Matériel • Précision Satellite 1 Mètre</span>
+            <span>Écosystème 100% Natif • 2 Apps Android (.APK) + Portail Web Cloud • Précision 1 Mètre</span>
           </div>
 
           {/* Titre Accroche Massue */}
@@ -161,28 +171,54 @@ export default function LandingPage() {
 
           {/* Sous-titre persuasif */}
           <p className="text-base sm:text-xl text-slate-300 max-w-3xl mx-auto leading-relaxed font-normal">
-            La solution de pointage mobile infalsifiable conçue pour les entreprises, cliniques, chantiers et institutions. 
-            Géofencing WGS84 invariant, validation Wi-Fi sous dalle béton, biométrie native et résilience 100% hors-ligne. 
-            <strong className="text-white font-semibold"> Éliminez définitivement les retards, les contestations et la fraude sans dépenser un franc en matériel.</strong>
+            La solution de pointage mobile infalsifiable dotée de{' '}
+            <strong className="text-white font-semibold">deux applications Android natives (Watillo &amp; Watillo Gérant)</strong>{' '}
+            synchronisées en temps réel avec le portail web. Géofencing WGS84, missions terrain ponctuelles, reconnaissance faciale hors-ligne, Wi-Fi BSSID et push ciblés.
           </p>
 
-          {/* Boutons d'Action Principaux */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-3">
-            <Link
-              href="/register"
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-3 px-8 py-4 rounded-2xl bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-black text-sm shadow-xl shadow-amber-500/25 transition duration-200 active:scale-95 cursor-pointer"
-            >
-              <span>Démarrer l'essai gratuit de 14 jours</span>
-              <ArrowRight className="w-4 h-4" />
-            </Link>
+          {/* Boutons d'Action Principaux + Liens directs des 2 APK */}
+          <div className="flex flex-col items-center gap-4 pt-3">
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 w-full">
+              <Link
+                href="/register"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-3 px-8 py-4 rounded-2xl bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-black text-sm shadow-xl shadow-amber-500/25 transition duration-200 active:scale-95 cursor-pointer"
+              >
+                <span>Démarrer l&apos;essai gratuit de 14 jours</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
 
-            <Link
-              href="/apk"
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-7 py-4 rounded-2xl bg-white/5 hover:bg-white/10 text-white border border-white/15 font-bold text-sm transition duration-200 cursor-pointer active:scale-95"
-            >
-              <Smartphone className="w-4 h-4 text-amber-400" />
-              <span>Télécharger l'App Employé (APK)</span>
-            </Link>
+              <a
+                href="/apk/watillo-employe.apk"
+                download="watillo-employe.apk"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-600/25 transition duration-200 active:scale-95"
+              >
+                <Download className="w-4 h-4" />
+                <span>APK Watillo Employé (.apk)</span>
+              </a>
+
+              <a
+                href="/apk/watillo-gerant.apk"
+                download="watillo-gerant.apk"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-4 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm shadow-lg shadow-blue-600/25 transition duration-200 active:scale-95"
+              >
+                <Briefcase className="w-4 h-4" />
+                <span>APK Watillo Gérant (.apk)</span>
+              </a>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-slate-300">
+              <Link href="/apk" className="underline underline-offset-4 hover:text-amber-300 transition font-semibold">
+                Voir la fiche technique &amp; guide d&apos;installation des 2 APK
+              </Link>
+              <span className="text-slate-600">•</span>
+              <Link href="/maquette-gerant" className="hover:text-blue-300 transition font-semibold">
+                Tester Espace Gérant Web &rarr;
+              </Link>
+              <span className="text-slate-600">•</span>
+              <Link href="/maquette-employe" className="hover:text-emerald-300 transition font-semibold">
+                Tester Espace Employé Web &rarr;
+              </Link>
+            </div>
           </div>
 
           {/* Réassurances directes */}
@@ -288,6 +324,139 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* ==================== 3B. ÉCOSYSTÈME NATIF : 2 APPS ANDROID + PORTAIL WEB ==================== */}
+      <section id="apps-natives" className="py-20 bg-gradient-to-b from-[#070A12] via-slate-950 to-[#070A12] border-b border-white/5">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+          <div className="text-center space-y-3 max-w-3xl mx-auto">
+            <span className="text-xs font-bold text-amber-400 uppercase tracking-widest">
+              100% Natif Android &amp; Cloud Synchronisé
+            </span>
+            <h2 className="text-3xl sm:text-4xl font-black text-white">
+              Deux applications mobiles dédiées, puissance native totale
+            </h2>
+            <p className="text-sm sm:text-base text-slate-400">
+              Watillo fournit deux véritables applications Android natives compilées (.APK) avec GPS satellite WGS84, biométrie matérielle, reconnaissance faciale hors-ligne et notifications push même écran verrouillé.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+            {/* APP 1 : WATILLO EMPLOYÉ */}
+            <div className="rounded-3xl p-7 sm:p-8 bg-slate-900/90 border border-emerald-500/30 shadow-2xl space-y-6 flex flex-col justify-between">
+              <div className="space-y-4">
+                <div className="flex items-center gap-4">
+                  <img
+                    src="/watillo-employe-icon.png"
+                    alt="Watillo Employé"
+                    className="w-16 h-16 rounded-2xl object-cover border border-emerald-400/30 bg-white shadow-lg"
+                  />
+                  <div>
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-black uppercase tracking-wider">
+                      Application Collaborateur • v1.1.0
+                    </span>
+                    <h3 className="text-2xl font-black text-white mt-1">Watillo</h3>
+                    <p className="text-xs text-slate-400 font-mono">watillo-employe.apk • Android 8+</p>
+                  </div>
+                </div>
+
+                <ul className="space-y-2.5 text-xs text-slate-300 pt-2 border-t border-slate-800">
+                  <li className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <span>Pointage satellite WGS84, multi-Wi-Fi BSSID sous dalle et mode hors-ligne crypté.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <span>Interface dynamique adaptée automatiquement aux horaires avec ou sans pause, Jours Spéciaux et Missions Terrain.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <span>Reconnaissance faciale ML Kit hors-ligne &amp; dépannage collègue sécurisé sans stockage photo.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <span>Alertes Push urgentes haute priorité &amp; envoi de justificatifs en 1 clic.</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-3 pt-2">
+                <a
+                  href="/apk/watillo-employe.apk"
+                  download="watillo-employe.apk"
+                  className="w-full py-3.5 px-5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition active:scale-95"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Télécharger APK Watillo Employé (58 Mo)</span>
+                </a>
+                <Link
+                  href="/maquette-employe"
+                  className="w-full py-2.5 px-4 rounded-xl bg-white/5 hover:bg-white/10 text-emerald-300 border border-white/10 font-bold text-xs flex items-center justify-center gap-2 transition"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>Ouvrir la version Web Employé synchronisée &rarr;</span>
+                </Link>
+              </div>
+            </div>
+
+            {/* APP 2 : WATILLO GÉRANT */}
+            <div className="rounded-3xl p-7 sm:p-8 bg-gradient-to-b from-blue-950/50 to-slate-900 border border-blue-500/40 shadow-2xl space-y-6 flex flex-col justify-between">
+              <div className="space-y-4">
+                <div className="flex items-center gap-4">
+                  <img
+                    src="/watillo-gerant-icon.png"
+                    alt="Watillo Gérant"
+                    className="w-16 h-16 rounded-2xl object-cover border border-blue-400/30 bg-white shadow-lg"
+                  />
+                  <div>
+                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-black uppercase tracking-wider">
+                      Application Dirigeant &amp; RH • v1.0.0
+                    </span>
+                    <h3 className="text-2xl font-black text-white mt-1">Watillo Gérant</h3>
+                    <p className="text-xs text-slate-400 font-mono">watillo-gerant.apk • Android 8+</p>
+                  </div>
+                </div>
+
+                <ul className="space-y-2.5 text-xs text-slate-200 pt-2 border-t border-blue-500/20">
+                  <li className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>Cockpit temps réel : taux de présence, présents, retards, alertes anti-fraude et journal horodaté.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>Création de Sites &amp; Missions Terrain sur carte satellite avec résolution native des liens Google Maps.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>Import Excel (.xlsx/.csv) universel avec détection &amp; mappage intelligent + Kit Enrôlement QR A4.</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>Notifications Push segmentées (toute l&apos;équipe, par site ou à la carte) &amp; exports paie Excel/PDF.</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-3 pt-2">
+                <a
+                  href="/apk/watillo-gerant.apk"
+                  download="watillo-gerant.apk"
+                  className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-amber-500/25 transition active:scale-95"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Télécharger APK Watillo Gérant (76 Mo)</span>
+                </a>
+                <Link
+                  href="/maquette-gerant"
+                  className="w-full py-2.5 px-4 rounded-xl bg-white/5 hover:bg-white/10 text-blue-300 border border-white/10 font-bold text-xs flex items-center justify-center gap-2 transition"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>Ouvrir la version Web Gérant synchronisée &rarr;</span>
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* ==================== 4. COMMENT ÇA MARCHE EN 3 ÉTAPES ==================== */}
       <section id="fonctionnement" className="py-20 relative">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-14">
@@ -324,9 +493,9 @@ export default function LandingPage() {
               <div className="w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-400 font-black text-lg flex items-center justify-center">
                 2
               </div>
-              <h3 className="text-lg font-bold text-white">Vos Salariés Installent l'App</h3>
+              <h3 className="text-lg font-bold text-white">Vos Salariés &amp; Gérants Installent les Apps Natives</h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Vos collaborateurs téléchargent l'application Android PointagePro et saisissent votre Code Entreprise unique. L'application se lie de manière sécurisée à leur téléphone.
+                Vos collaborateurs installent l&apos;APK <strong className="text-white">Watillo</strong> et scannent le QR Code d&apos;enrôlement. Vous pilotez l&apos;entreprise depuis <strong className="text-white">Watillo Gérant</strong> ou depuis le portail web synchronisé.
               </p>
               <div className="text-[11px] font-semibold text-blue-400/90 pt-2 flex items-center gap-1.5">
                 <Check className="w-3.5 h-3.5" />
@@ -364,7 +533,7 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* ==================== 5. SECTION CHOC : BADGEUSE MURALE VS POINTAGEPRO ==================== */}
+      {/* ==================== 5. SECTION CHOC : BADGEUSE MURALE VS WATILLO ==================== */}
       <section id="comparatif" className="py-20 bg-slate-950/70 border-y border-white/5 relative">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
           
@@ -429,7 +598,7 @@ export default function LandingPage() {
               <div className="space-y-4">
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 text-amber-300 text-xs font-bold border border-amber-500/30">
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>PointagePro Enterprise (100% Logiciel)</span>
+                  <span>Watillo Enterprise (Apps Natives + Cloud)</span>
                 </div>
                 <h3 className="text-xl font-bold text-white">Précis, infalsifiable et instantané</h3>
                 
@@ -478,7 +647,7 @@ export default function LandingPage() {
               Une solution taillée pour chaque secteur d'activité
             </h2>
             <p className="text-sm sm:text-base text-slate-400">
-              Qu'il s'agisse de bureaux climatisés ou de chantiers isolés, PointagePro s'adapte à vos contraintes de terrain.
+              Qu'il s'agisse de bureaux climatisés ou de chantiers isolés, Watillo s'adapte à vos contraintes de terrain.
             </p>
           </div>
 
@@ -583,7 +752,7 @@ export default function LandingPage() {
               Une interface intuitive pensée pour l'Afrique de l'Ouest
             </h2>
             <p className="text-sm text-slate-400 max-w-2xl mx-auto">
-              Découvrez les 4 modules clés qui font de PointagePro le standard de gestion du temps le plus abouti.
+              Découvrez les 4 modules clés qui font de Watillo le standard de gestion du temps le plus abouti.
             </p>
           </div>
 
@@ -656,7 +825,7 @@ export default function LandingPage() {
                 <div className="bg-black rounded-3xl p-6 border border-slate-800 text-center space-y-5 max-w-sm mx-auto w-full shadow-inner">
                   <div className="flex items-center justify-between text-[11px] text-slate-400 pb-2 border-b border-slate-900">
                     <span>12:28 • 4G LTE</span>
-                    <span>PointagePro v9.4</span>
+                    <span>Watillo v1.1.0</span>
                   </div>
                   <div className="w-20 h-20 rounded-full bg-gradient-to-tr from-amber-500 to-amber-300 mx-auto flex items-center justify-center text-slate-950 font-black shadow-lg shadow-amber-500/30">
                     <Fingerprint className="w-10 h-10" />
@@ -898,7 +1067,7 @@ export default function LandingPage() {
           <div className="text-center space-y-3">
             <span className="text-xs font-bold text-amber-400 uppercase tracking-widest">Calculateur de Rentabilité</span>
             <h2 className="text-3xl sm:text-4xl font-black text-white">
-              Combien économisez-vous avec PointagePro ?
+              Combien économisez-vous avec Watillo ?
             </h2>
             <p className="text-sm text-slate-400">
               Déplacez le curseur selon le nombre de vos salariés pour calculer vos économies nettes la première année.
@@ -939,7 +1108,7 @@ export default function LandingPage() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 pt-6 border-t border-slate-800 text-center">
               
               <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800">
-                <span className="text-xs font-medium text-slate-400">Abonnement PointagePro</span>
+                <span className="text-xs font-medium text-slate-400">Abonnement Watillo</span>
                 <p className="text-2xl font-black text-white mt-1">
                   {pointageProMonthly.toLocaleString()} FCFA
                 </p>
@@ -989,7 +1158,7 @@ export default function LandingPage() {
           <div className="text-center space-y-3 max-w-3xl mx-auto">
             <span className="text-xs font-bold text-amber-400 uppercase tracking-widest">Preuve Sociale</span>
             <h2 className="text-3xl sm:text-4xl font-black text-white">
-              Ils ont remplacé leurs badgeuses par PointagePro
+              Ils ont remplacé leurs badgeuses par Watillo
             </h2>
             <p className="text-sm text-slate-400">
               Découvrez ce que disent les dirigeants et responsables RH qui utilisent notre solution au quotidien.
@@ -1006,7 +1175,7 @@ export default function LandingPage() {
                   ))}
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed italic">
-                  « Nous gérons 4 chantiers BTP à Ouaga et Koudougou. Nos anciennes pointeuses prenaient la poussière et tombaient en panne à chaque coupure Sonabel. Avec PointagePro, les ouvriers pointent sur smartphone même hors connexion. Zéro dispute en fin de mois. »
+                  « Nous gérons 4 chantiers BTP à Ouaga et Koudougou. Nos anciennes pointeuses prenaient la poussière et tombaient en panne à chaque coupure Sonabel. Avec Watillo, les ouvriers pointent sur smartphone même hors connexion. Zéro dispute en fin de mois. »
                 </p>
               </div>
               <div className="pt-4 border-t border-slate-800">
@@ -1095,7 +1264,7 @@ export default function LandingPage() {
                   </li>
                   <li className="flex items-center gap-2.5">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Application mobile employé</span>
+                    <span>Apps Android natives Watillo &amp; Watillo Gérant</span>
                   </li>
                   <li className="flex items-center gap-2.5">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -1253,7 +1422,7 @@ export default function LandingPage() {
               </button>
               {openFaq === 0 && (
                 <div className="px-5 pb-5 text-xs text-slate-400 leading-relaxed border-t border-slate-800/80 pt-3">
-                  <strong>Absolument pas.</strong> Conformément aux règles de protection des données personnelles et au Droit du Travail, PointagePro ne fait <em>aucun pistage GPS continu</em>. La position géographique n'est interrogée que pendant la fraction de seconde où l'employé appuie sur le bouton pour pointer son arrivée ou son départ.
+                  <strong>Absolument pas.</strong> Conformément aux règles de protection des données personnelles et au Droit du Travail, Watillo ne fait <em>aucun pistage GPS continu</em>. La position géographique n&apos;est interrogée que pendant la fraction de seconde où l&apos;employé appuie sur le bouton pour pointer son arrivée ou son départ.
                 </div>
               )}
             </div>
@@ -1352,11 +1521,11 @@ export default function LandingPage() {
                 <ArrowRight className="w-4 h-4" />
               </Link>
               <a
-                href="mailto:contact@baroubagroup.com?subject=Demande%20d'information%20PointagePro%20Enterprise"
+                href="mailto:contact@baroubagroup.com?subject=Demande%20d'information%20Watillo%20Enterprise"
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-4 rounded-2xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs transition"
               >
                 <Mail className="w-4 h-4 text-amber-400" />
-                <span>Contacter l'équipe BAROUBA GROUP</span>
+                <span>Contacter l&apos;équipe BAROUBA GROUP</span>
               </a>
             </div>
 
@@ -1371,21 +1540,23 @@ export default function LandingPage() {
           <div className="flex flex-col md:flex-row items-center justify-between gap-6 pb-8 border-b border-slate-800/80">
             <div className="flex items-center gap-3">
               <img
-                src="/barouba-group-logo.png"
-                alt="BAROUBA GROUP"
-                className="w-9 h-9 rounded-full object-cover ring-2 ring-amber-500/30"
+                src="/watillo-logo.png"
+                alt="Watillo BAROUBA GROUP"
+                className="w-9 h-9 rounded-full object-cover ring-2 ring-amber-500/30 bg-white"
               />
               <div>
-                <span className="font-bold text-white text-sm">BAROUBA GROUP</span>
-                <p className="text-[11px] text-slate-400">Éditeur & Architecte Numérique • Ouagadougou, Burkina Faso 🇧🇫</p>
+                <span className="font-bold text-white text-sm">Watillo Enterprise • BAROUBA GROUP</span>
+                <p className="text-[11px] text-slate-400">Éditeur &amp; Architecte Numérique • Ouagadougou, Burkina Faso 🇧🇫</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-6 text-xs text-slate-300">
+            <div className="flex flex-wrap items-center justify-center gap-5 text-xs text-slate-300">
               <Link href="/a-propos" className="hover:text-amber-400 transition">À propos</Link>
               <Link href="/login" className="hover:text-amber-400 transition">Espace Gérant</Link>
-              <Link href="/register" className="hover:text-amber-400 transition">Créer mon compte</Link>
-              <Link href="/apk" className="hover:text-amber-400 transition">Application Android</Link>
+              <Link href="/maquette-employe" className="hover:text-amber-400 transition">Espace Employé</Link>
+              <a href="/apk/watillo-employe.apk" download="watillo-employe.apk" className="text-emerald-400 font-bold hover:text-emerald-300 transition">APK Employé</a>
+              <a href="/apk/watillo-gerant.apk" download="watillo-gerant.apk" className="text-amber-400 font-bold hover:text-amber-300 transition">APK Gérant</a>
+              <Link href="/apk" className="hover:text-amber-400 transition">Centre APK</Link>
               <a href="mailto:contact@baroubagroup.com" className="hover:text-amber-400 transition">Service Client</a>
             </div>
           </div>

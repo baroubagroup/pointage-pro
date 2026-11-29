@@ -2406,7 +2406,7 @@ export default function MaquetteGerantPage() {
         .update({
           status: 'APPROVED',
           reviewed_at: new Date().toISOString(),
-          reviewed_by: 'Gérance Mobile PointagePro'
+          reviewed_by: 'Gérance Mobile Watillo'
         })
         .eq('id', id);
 
@@ -2431,7 +2431,7 @@ export default function MaquetteGerantPage() {
         .update({
           status: 'REJECTED',
           reviewed_at: new Date().toISOString(),
-          reviewed_by: 'Gérance Mobile PointagePro'
+          reviewed_by: 'Gérance Mobile Watillo'
         })
         .eq('id', id);
 
@@ -7060,6 +7060,25 @@ export default function MaquetteGerantPage() {
               >
                 <Copy className="w-3.5 h-3.5" />
               </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <a
+                href="/apk/watillo-gerant.apk"
+                download="watillo-gerant.apk"
+                className="py-2 px-2 bg-[#1D4ED8] hover:bg-blue-700 text-white font-bold text-[11px] rounded-xl flex items-center justify-center gap-1 transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>APK Gérant</span>
+              </a>
+              <a
+                href="/apk/watillo-employe.apk"
+                download="watillo-employe.apk"
+                className="py-2 px-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] rounded-xl flex items-center justify-center gap-1 transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>APK Employé</span>
+              </a>
             </div>
 
             <button

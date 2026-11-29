@@ -10,13 +10,7 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   title: 'Watillo Enterprise - Portail Gérant Multi-Entreprises',
-  description: 'Plateforme cloud Watillo de gestion intelligente des pointages, géofencing et assiduité en temps réel.',
-  manifest: '/manifest.json',
-  appleWebApp: {
-    capable: true,
-    statusBarStyle: 'black-translucent',
-    title: 'Watillo Gérant',
-  },
+  description: 'Plateforme cloud Watillo de gestion intelligente des pointages, géofencing WGS84, missions terrain et assiduité en temps réel.',
 };
 
 export default function RootLayout({
@@ -31,11 +25,7 @@ export default function RootLayout({
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet" />
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
-        <link rel="manifest" href="/manifest.json" />
-        <meta name="mobile-web-app-capable" content="yes" />
-        <meta name="apple-mobile-web-app-capable" content="yes" />
-        <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-        <link rel="apple-touch-icon" href="/watillo-gerant-icon.png" />
+        <link rel="icon" href="/watillo-logo.png" />
       </head>
       <body>
         {children}
@@ -44,12 +34,9 @@ export default function RootLayout({
             __html: `
               if ('serviceWorker' in navigator) {
                 window.addEventListener('load', function() {
-                  navigator.serviceWorker.register('/sw.js').then(function(reg) {
-                    // Vérification périodique des mises à jour OTA
-                    reg.update();
-                  }).catch(function(err) {
-                    console.warn('SW registration failed:', err);
-                  });
+                  navigator.serviceWorker.getRegistrations().then(function(regs) {
+                    regs.forEach(function(reg) { reg.unregister(); });
+                  }).catch(function() {});
                 });
               }
             `,

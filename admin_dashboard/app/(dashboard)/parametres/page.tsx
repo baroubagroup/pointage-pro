@@ -1836,7 +1836,7 @@ function ParametresContent() {
             </div>
 
             {/* BLOC 2 : KIT D'ENRÔLEMENT FLASH & SUPPORTS DE DIFFUSION (AFFICHE A4, QR CODE LIVE, WHATSAPP, LIEN WEB) */}
-            <div className="p-6 bg-linear-to-br from-blue-50/80 via-indigo-50/50 to-slate-50 border-2 border-blue-200/90 rounded-3xl space-y-5 shadow-xs">
+            <div className="p-6 bg-gradient-to-br from-blue-50/80 via-indigo-50/50 to-slate-50 border-2 border-blue-200/90 rounded-3xl space-y-5 shadow-xs">
               
               <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3">
                 <div>
@@ -2489,7 +2489,7 @@ function ParametresContent() {
             <div className="space-y-6">
               
               {/* Bannière Déclaration Rapide "Demain" & Actions */}
-              <div className="p-5 sm:p-6 bg-linear-to-r from-emerald-50 via-teal-50/50 to-blue-50 border border-emerald-200/90 rounded-3xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xs">
+              <div className="p-5 sm:p-6 bg-gradient-to-r from-emerald-50 via-teal-50/50 to-blue-50 border border-emerald-200/90 rounded-3xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xs">
                 <div className="flex items-center gap-3.5">
                   <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-emerald-600/20">
                     <CalendarCheck className="w-6 h-6" />

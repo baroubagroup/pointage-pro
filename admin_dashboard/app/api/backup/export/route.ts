@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
     const employeeIds = (employees || []).map((e: any) => e.id).filter(Boolean);
 
     let logs: any[] = [];
-    let logsQuery = supabase.from('pointage_logs').select('*').order('recorded_at', { ascending: false }).limit(2000);
+    let logsQuery = supabase.from('pointage_logs').select('*').order('recorded_at_utc', { ascending: false }).limit(2000);
     if (orgId) {
       logsQuery = logsQuery.eq('org_id', orgId);
     }

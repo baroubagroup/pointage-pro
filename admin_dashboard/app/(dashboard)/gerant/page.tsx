@@ -74,11 +74,8 @@ export default function GerantMobileAppPage() {
   const [filterType, setFilterType] = useState<'ALL' | 'PRESENT' | 'LATE' | 'ALERT'>('ALL');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // Mises à jour OTA (Over-The-Air) & PWA
-  const [isCheckingOta, setIsCheckingOta] = useState(false);
-  const [otaStatus, setOtaStatus] = useState<string>('À jour (v2.4.0 Live OTA)');
-  const [pwaInstalled, setPwaInstalled] = useState(false);
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  // Synchronisation Cloud temps réel (2 applications Android natives dédiées)
+  const [isRefreshingCloud, setIsRefreshingCloud] = useState(false);
 
   // Multi-organisations
   const [allOrgs, setAllOrgs] = useState<any[]>([]);
@@ -99,17 +96,13 @@ export default function GerantMobileAppPage() {
   const [broadcastText, setBroadcastText] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
 
-  // Écouteur PWA BeforeInstallPrompt
-  useEffect(() => {
-    window.addEventListener('beforeinstallprompt', (e) => {
-      e.preventDefault();
-      setDeferredPrompt(e);
-    });
-
-    if (window.matchMedia('(display-mode: standalone)').matches) {
-      setPwaInstalled(true);
-    }
-  }, []);
+  // Actualisation manuelle Cloud Supabase
+  const handleRefreshCloud = async () => {
+    setIsRefreshingCloud(true);
+    await loadDatabaseData(orgId || undefined);
+    setIsRefreshingCloud(false);
+    showToast('✓ Données synchronisées en direct avec Supabase');
+  };
 
   // Chargement des données réelles depuis Supabase
   const loadDatabaseData = async (targetOrgId?: string) => {
@@ -209,45 +202,31 @@ export default function GerantMobileAppPage() {
     setTimeout(() => setToastMsg(null), 3000);
   };
 
-  // Moteur de mise à jour Over-The-Air (OTA)
-  const handleCheckOtaUpdates = async () => {
-    setIsCheckingOta(true);
-    setOtaStatus('Vérification sur les serveurs cloud...');
-
+  // Envoi d'annonce Push vers tous les téléphones Watillo
+  const handleSendBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!broadcastText.trim() || !orgId) return;
     try {
-      const res = await fetch('/api/app/version', { cache: 'no-store' });
-      const data = await res.json();
-
-      if ('serviceWorker' in navigator) {
-        const registrations = await navigator.serviceWorker.getRegistrations();
-        for (const reg of registrations) {
-          await reg.update();
-        }
-      }
-
-      setTimeout(() => {
-        setIsCheckingOta(false);
-        setOtaStatus(`Version ${data?.managerPwa?.currentVersion || '2.4.0'} active • Code à jour`);
-        showToast("🚀 Application mise à jour avec succès (OTA sans réinstallation)");
-      }, 1000);
-    } catch (err) {
-      setIsCheckingOta(false);
-      setOtaStatus('Erreur de vérification réseau');
-      showToast("Impossible de joindre le serveur de mise à jour");
-    }
-  };
-
-  const handleInstallPwa = async () => {
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
-      if (outcome === 'accepted') {
-        setPwaInstalled(true);
-        showToast("✅ Application ajoutée sur votre écran d'accueil");
-      }
-      setDeferredPrompt(null);
-    } else {
-      showToast("ℹ️ Ouvrez le menu de votre navigateur et appuyez sur 'Ajouter à l'écran d'accueil'");
+      const res = await fetch('/api/broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          org_id: orgId,
+          message: broadcastText.trim(),
+          sender: 'Portail Gérant Web',
+          target_mode: 'ALL',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setBroadcastText('');
+      setShowBroadcastModal(false);
+      showToast(
+        data?.fcm?.sent
+          ? '✓ Alerte Push FCM envoyée à toute l\'équipe !'
+          : '✓ Annonce enregistrée dans l\'application (Cloud Live).'
+      );
+    } catch {
+      showToast('Erreur réseau lors de l\'envoi de l\'annonce.');
     }
   };
 
@@ -255,19 +234,20 @@ export default function GerantMobileAppPage() {
   const handleArbitrateJustification = async (justifId: string, newStatus: 'APPROVED' | 'REJECTED') => {
     try {
       const supabase = createClient();
-      await supabase
+      const { error } = await supabase
         .from('pointage_justifications')
         .update({
           status: newStatus,
-          arbitrated_at: new Date().toISOString(),
-          arbitrated_by: 'Gérant Mobile'
+          reviewed_at: new Date().toISOString(),
+          reviewed_by: 'Portail Gérant Web',
         })
         .eq('id', justifId);
 
+      if (error) throw error;
       setDbJustifications(prev => prev.map(j => j.id === justifId ? { ...j, status: newStatus } : j));
-      showToast(newStatus === 'APPROVED' ? "✅ Retard excusé et validé" : "❌ Justification rejetée");
-    } catch (err) {
-      showToast("Erreur lors de l'arbitrage");
+      showToast(newStatus === 'APPROVED' ? '✅ Retard excusé et validé' : '❌ Justification rejetée');
+    } catch {
+      showToast('Erreur lors de l\'arbitrage');
     }
   };
 
@@ -275,15 +255,16 @@ export default function GerantMobileAppPage() {
   const handleSendInviteWhatsApp = (emp: any) => {
     const matricule = emp.employee_matricule || 'MAT-2026';
     const cleanPhone = (emp.phone || '').replace(/\D/g, '');
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://pointage-pro.vercel.app';
+    const inviteUrl = `${origin}/rejoindre?org=${encodeURIComponent(orgCode)}&mat=${encodeURIComponent(matricule)}&name=${encodeURIComponent(orgName)}`;
     const message = encodeURIComponent(
-      `Bonjour ${emp.full_name} !\n\nVoici votre accès officiel à l'application de pointage pour l'entreprise *${orgName}* :\n` +
+      `Bonjour ${emp.full_name} !\n\nVoici votre accès officiel Watillo pour *${orgName}* :\n` +
       `🏢 Code Établissement : *${orgCode}*\n` +
       `🆔 Votre Matricule : *${matricule}*\n\n` +
-      `📲 Téléchargez l'application officielle ici : http://192.168.11.106:3000/api/app/download\n\n` +
-      `Ouvrez l'application et renseignez votre matricule pour démarrer vos pointages par satellite.`
+      `📲 Ouvrir / Télécharger l'application officielle Android :\n${inviteUrl}`
     );
 
-    const waUrl = cleanPhone 
+    const waUrl = cleanPhone
       ? `https://api.whatsapp.com/send?phone=${cleanPhone}&text=${message}`
       : `https://api.whatsapp.com/send?text=${message}`;
 
@@ -334,11 +315,17 @@ export default function GerantMobileAppPage() {
     }
   };
 
-  // Statistiques calculées
-  const totalEmployees = dbEmployees.length || 5;
-  const presentCount = dbPunches.length > 0 ? Math.min(dbPunches.length, totalEmployees) : 4;
+  // Statistiques réelles calculées à partir des pointages d'aujourd'hui
+  const todayStr = new Date().toDateString();
+  const todayPunches = dbPunches.filter((p: any) => {
+    const dt = new Date(p.recorded_at_utc || p.created_at);
+    return dt.toDateString() === todayStr;
+  });
+  const totalEmployees = dbEmployees.length;
+  const presentEmpIds = new Set(todayPunches.map((p: any) => p.employee_id).filter(Boolean));
+  const presentCount = presentEmpIds.size;
   const lateCount = dbJustifications.filter(j => j.status === 'PENDING').length;
-  const attendancePercent = totalEmployees > 0 ? Math.round((presentCount / totalEmployees) * 100) : 92;
+  const attendancePercent = totalEmployees > 0 ? Math.min(100, Math.round((presentCount / totalEmployees) * 100)) : 0;
 
   return (
     <div className="min-h-screen bg-slate-950 text-white font-sans flex flex-col max-w-md mx-auto shadow-2xl relative border-x border-slate-800">
@@ -370,9 +357,17 @@ export default function GerantMobileAppPage() {
 
         <div className="flex items-center space-x-2">
           <button
+            onClick={() => setShowBroadcastModal(true)}
+            title="Envoyer une alerte push à l'équipe"
+            className="px-2.5 py-1.5 bg-blue-600/25 text-blue-300 border border-blue-500/30 rounded-xl text-xs font-bold flex items-center gap-1 active:scale-95 transition cursor-pointer"
+          >
+            <Bell className="w-3 h-3 text-blue-300" />
+            <span>Push</span>
+          </button>
+          <button
             onClick={handleSimulatePunch}
             title="Tester un pointage live"
-            className="px-2.5 py-1.5 bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 rounded-xl text-xs font-bold flex items-center gap-1 active:scale-95 transition"
+            className="px-2.5 py-1.5 bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 rounded-xl text-xs font-bold flex items-center gap-1 active:scale-95 transition cursor-pointer"
           >
             <Sparkles className="w-3 h-3 text-emerald-400" />
             <span>Simuler</span>
@@ -386,24 +381,6 @@ export default function GerantMobileAppPage() {
           </Link>
         </div>
       </header>
-
-
-
-      {/* Bannière PWA Installation si non installé */}
-      {!pwaInstalled && deferredPrompt && (
-        <div className="bg-gradient-to-r from-blue-950 via-blue-900 to-indigo-950 border-b border-blue-800/50 px-4 py-2 flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <Download className="w-3.5 h-3.5 text-blue-400 animate-bounce" />
-            <span className="text-[11px] font-semibold text-blue-200">Installer PointagePro Gérant</span>
-          </div>
-          <button
-            onClick={handleInstallPwa}
-            className="text-[10px] font-extrabold bg-blue-600 text-white px-2.5 py-1 rounded-lg hover:bg-blue-500 transition"
-          >
-            Installer
-          </button>
-        </div>
-      )}
 
       {/* Contenu de l'onglet Actif */}
       <main className="flex-1 overflow-y-auto p-4 space-y-4 pb-28">
@@ -561,7 +538,7 @@ export default function GerantMobileAppPage() {
 
                     <div className="bg-slate-950/60 rounded-xl p-2.5 text-xs text-slate-300">
                       <div className="text-[10px] font-bold text-amber-300 mb-1">Motif invoqué :</div>
-                      <p className="italic">« {j.reason || "Embouteillage sur le boulevard principal"} »</p>
+                      <p className="italic">« {j.reason_text || j.custom_comment || 'Justification transmise depuis l’app mobile'} »</p>
                     </div>
 
                     {isPending && (
@@ -639,10 +616,10 @@ export default function GerantMobileAppPage() {
           </div>
         )}
 
-        {/* ONGLET 4: PARAMÈTRES & OTA UPDATES */}
+        {/* ONGLET 4: APPLICATIONS NATIVES & SYSTÈME */}
         {activeTab === 'parametres' && (
           <div className="space-y-4 animate-fadeIn">
-            {/* Carte Mises à Jour Over-The-Air */}
+            {/* Carte Synchronisation Cloud Live */}
             <div className="bg-slate-900 border border-blue-500/30 rounded-3xl p-5 space-y-3 relative overflow-hidden">
               <div className="flex items-center justify-between">
                 <div className="flex items-center space-x-2">
@@ -650,37 +627,26 @@ export default function GerantMobileAppPage() {
                     <Sparkles className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-xs font-bold text-white">Mises à Jour Over-The-Air (OTA)</h3>
-                    <p className="text-[10px] text-blue-400">Aucune recompilation nécessaire</p>
+                    <h3 className="text-xs font-bold text-white">Portail Web Cloud Synchronisé</h3>
+                    <p className="text-[10px] text-blue-400">Temps réel avec Supabase & Apps Android natives</p>
                   </div>
                 </div>
-                <span className="text-[9px] font-extrabold bg-blue-500/20 text-blue-300 px-2 py-0.5 rounded-full border border-blue-400/30">
-                  INSTANTANÉ
+                <span className="text-[9px] font-extrabold bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-400/30">
+                  LIVE SYNC
                 </span>
               </div>
 
-              <div className="bg-slate-950/60 rounded-2xl p-3 text-xs space-y-1.5 border border-slate-800">
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Version installée :</span>
-                  <span className="font-mono font-bold text-white">v2.4.0 (PWA)</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">État du Service Worker :</span>
-                  <span className="font-bold text-emerald-400">{otaStatus}</span>
-                </div>
-              </div>
-
               <button
-                onClick={handleCheckOtaUpdates}
-                disabled={isCheckingOta}
-                className="w-full py-3 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-xs rounded-2xl flex items-center justify-center gap-2 shadow-lg shadow-blue-600/30 transition active:scale-95"
+                onClick={handleRefreshCloud}
+                disabled={isRefreshingCloud}
+                className="w-full py-3 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-xs rounded-2xl flex items-center justify-center gap-2 shadow-lg shadow-blue-600/30 transition active:scale-95 cursor-pointer"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isCheckingOta ? 'animate-spin' : ''}`} />
-                <span>{isCheckingOta ? 'Recherche en cours...' : 'Vérifier et Appliquer les Mises à Jour'}</span>
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingCloud ? 'animate-spin' : ''}`} />
+                <span>{isRefreshingCloud ? 'Synchronisation...' : 'Synchroniser les données Cloud'}</span>
               </button>
             </div>
 
-            {/* Téléchargement APK Collaborateur */}
+            {/* Téléchargements des 2 APK Natives Android */}
             <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center space-x-2">
@@ -688,25 +654,35 @@ export default function GerantMobileAppPage() {
                     <Smartphone className="w-4 h-4" />
                   </div>
                   <div>
-                    <h3 className="text-xs font-bold text-white">Application Collaborateur (APK)</h3>
-                    <p className="text-[10px] text-slate-400">Pour les smartphones Android des employés</p>
+                    <h3 className="text-xs font-bold text-white">Applications Android Natives (.APK)</h3>
+                    <p className="text-[10px] text-slate-400">2 applications Android officielles compilées (Employé &amp; Gérant)</p>
                   </div>
                 </div>
-                <span className="text-[10px] font-mono text-emerald-400">v1.1.0</span>
+                <span className="text-[10px] font-mono text-emerald-400">APK Officiels</span>
               </div>
 
-              <Link
-                href="/api/app/download"
+              <a
+                href="/api/app/download?app=gerant"
+                download="watillo-gerant.apk"
+                className="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-2xl flex items-center justify-center gap-2 shadow-lg shadow-blue-600/30 transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Télécharger Watillo Gérant (Dirigeant • v1.0.0)</span>
+              </a>
+
+              <a
+                href="/api/app/download?app=employe"
+                download="watillo-employe.apk"
                 className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-2xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/30 transition"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Télécharger l'APK Collaborateur (47 Mo)</span>
-              </Link>
+                <span>Télécharger Watillo (Collaborateur • v1.1.0)</span>
+              </a>
             </div>
 
             {/* Identifiants Entreprise */}
             <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 space-y-3">
-              <h3 className="text-xs font-bold text-white">Identité de l'Organisation</h3>
+              <h3 className="text-xs font-bold text-white">Identité de l&apos;Organisation</h3>
               <div className="space-y-2 text-xs">
                 <div className="flex justify-between p-2.5 bg-slate-950 rounded-xl">
                   <span className="text-slate-400">Raison Sociale :</span>
@@ -726,8 +702,38 @@ export default function GerantMobileAppPage() {
         )}
       </main>
 
-      {/* Floating Bottom Navigation Bar */}
-      <nav className="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-3 py-2 flex items-center justify-around z-50">
+      {/* Modale Envoi Annonce Push */}
+      {showBroadcastModal && (
+        <div className="fixed inset-0 z-[150] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSendBroadcast}
+            className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-3xl p-5 space-y-3 text-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black">Diffuser une Annonce Push</h3>
+              <button type="button" onClick={() => setShowBroadcastModal(false)} className="text-slate-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <textarea
+              rows={4}
+              value={broadcastText}
+              onChange={(e) => setBroadcastText(e.target.value)}
+              placeholder="Saisissez le message pour toute votre équipe..."
+              className="w-full bg-slate-950 border border-slate-700 rounded-2xl p-3 text-xs text-white focus:outline-none focus:border-blue-500"
+            />
+            <button
+              type="submit"
+              className="w-full py-2.5 bg-blue-600 hover:bg-blue-500 rounded-xl text-xs font-extrabold cursor-pointer"
+            >
+              Diffuser à l&apos;équipe
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Bottom Navigation Bar alignée proprement dans le conteneur mobile */}
+      <nav className="sticky bottom-0 w-full bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-3 py-2 flex items-center justify-around z-50">
         <button
           onClick={() => setActiveTab('cockpit')}
           className={`flex flex-col items-center py-1 px-3 rounded-2xl transition ${

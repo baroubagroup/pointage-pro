@@ -42,8 +42,8 @@ const OP_ITEMS = [
   { href: '/employes', label: 'Personnel & Effectif', icon: Users },
   { href: '/releves', label: 'Relevés & Heures RH', icon: FileSpreadsheet },
   { href: '/justifications', label: 'Justifications', icon: ClipboardCheck },
-  { href: '/maquette-gerant', label: 'App Gérant Mobile', icon: Smartphone },
-  { href: '/maquette-employe', label: 'App Employé (Maquette)', icon: Smartphone },
+  { href: '/maquette-gerant', label: 'Espace Gérant Mobile', icon: Smartphone },
+  { href: '/maquette-employe', label: 'Espace Employé Web', icon: Smartphone },
 ];
 
 const SETTINGS_SUB_ITEMS = [
@@ -180,9 +180,9 @@ function SettingsNavSection({
 export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
-  const [orgName, setOrgName] = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_name') || 'PointagePro' : 'PointagePro'));
-  const [orgCode, setOrgCode] = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_code') || 'ORG-PRO' : 'ORG-PRO'));
-  const [currentOrgId, setCurrentOrgId] = useState<string | null>(() => (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null));
+  const [orgName, setOrgName] = useState('Watillo');
+  const [orgCode, setOrgCode] = useState('ORG-PRO');
+  const [currentOrgId, setCurrentOrgId] = useState<string | null>(null);
   const [orgLogo, setOrgLogo] = useState<string | null>(null);
   const [allOrgs, setAllOrgs] = useState<any[]>([]);
   const [showOrgDropdown, setShowOrgDropdown] = useState(false);
@@ -403,13 +403,7 @@ export function Sidebar() {
   const handleOtaUpdate = async () => {
     setIsMobileMenuOpen(false);
     if (typeof window !== 'undefined') {
-      if ('serviceWorker' in navigator) {
-        try {
-          const reg = await navigator.serviceWorker.getRegistration();
-          if (reg) await reg.update();
-        } catch {}
-      }
-      alert("✅ PointagePro Enterprise est à jour !\nModules et correctifs synchronisés avec succès.");
+      router.refresh();
       window.location.reload();
     }
   };
@@ -826,7 +820,7 @@ export function Sidebar() {
                   className="w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-300 hover:bg-slate-800 hover:text-white transition cursor-pointer text-left"
                 >
                   <RefreshCw className="w-4 h-4 text-cyan-400" />
-                  <span>Mettre à jour l'app (OTA)</span>
+                  <span>Actualiser le Portail Cloud</span>
                 </button>
                 <Link
                   href="/a-propos"

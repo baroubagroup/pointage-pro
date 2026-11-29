@@ -82,7 +82,7 @@ export default function AProposPage() {
           {/* Actions & Coordonnées directes */}
           <div className="w-full pt-1 flex flex-col sm:flex-row items-center justify-center gap-2.5 sm:gap-3">
             <a
-              href="mailto:contact@baroubagroup.com?subject=Demande%20d'information%20-%20PointagePro%20Enterprise"
+              href="mailto:contact@baroubagroup.com?subject=Demande%20d'information%20-%20Watillo%20Enterprise"
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 sm:py-3 rounded-2xl bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-bold text-xs shadow-lg shadow-amber-500/25 transition duration-200 cursor-pointer active:scale-95"
             >
               <Mail className="w-4 h-4 text-slate-950" />

@@ -2,6 +2,7 @@
 
 import { Suspense, useState, useEffect } from 'react';
 import { useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import {
   CheckCircle2,
   Smartphone,
@@ -14,8 +15,6 @@ import {
   UserPlus,
   Clock
 } from 'lucide-react';
-
-const APK_CDN_URL = 'https://ylrnxuphtaoazlhlmnsd.supabase.co/storage/v1/object/public/apk_downloads/pointage-pro-v9.apk';
 
 function RejoindreContent() {
   const searchParams = useSearchParams();
@@ -398,13 +397,22 @@ function RejoindreContent() {
             )}
 
             <a
-              href="/api/app/download"
+              href="/apk/watillo-employe.apk"
               download="watillo-employe.apk"
               className="w-full flex items-center justify-center gap-2.5 bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white font-bold py-3.5 px-5 rounded-2xl transition text-xs cursor-pointer shadow-sm"
             >
               <Download className="w-4 h-4 text-emerald-400" />
               <span>Télécharger l&apos;App Android Watillo (.APK)</span>
             </a>
+
+            <div className="flex items-center justify-between text-[11px] px-1 pt-1">
+              <Link href="/apk" className="text-[#1D4ED8] font-bold hover:underline">
+                Voir aussi Watillo Gérant (.APK)
+              </Link>
+              <Link href="/maquette-employe" className="text-slate-600 font-bold hover:text-slate-900">
+                Portail Web Employé →
+              </Link>
+            </div>
           </div>
         </div>
       </main>
