@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../models/employee_session.dart';
 import '../services/offline_sync_service.dart';
 import '../services/push_notification_service.dart';
+import '../services/smart_reminder_service.dart';
 import '../services/update_service.dart';
 import 'clock_in_screen.dart';
 import 'stats_tab.dart';
@@ -20,7 +21,8 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentIndex = 0;
-  late final List<Widget> _pages;
+  late EmployeeSession _session;
+  late List<Widget> _pages;
   Timer? _broadcastPollTimer;
   StreamSubscription<Map<String, dynamic>>? _fcmSub;
   bool _isShowingBroadcastDialog = false;
@@ -29,11 +31,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   @override
   void initState() {
     super.initState();
-    _pages = [
-      ClockInScreen(session: widget.session),
-      StatsTab(session: widget.session),
-      ProfileTab(session: widget.session),
-    ];
+    _session = widget.session;
+    _rebuildPages();
+    _syncLatestSession();
 
     // Abonnement FCM au canal de l'organisation pour recevoir les notifications même app fermée
     PushNotificationService().syncOrganizationSubscription(widget.session.orgId);
@@ -61,6 +61,27 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         _checkForEmergencyBroadcast();
       }
     });
+  }
+
+  void _rebuildPages() {
+    final keyStr =
+        '${_session.scheduleCategory}_${_session.morningStart}_${_session.afternoonEnd}_${_session.hasBreakToday}_${_session.scheduleDayOverrides.length}_${_session.faceUpdateCount}';
+    _pages = [
+      ClockInScreen(key: ValueKey('clk_$keyStr'), session: _session),
+      StatsTab(key: ValueKey('sts_$keyStr'), session: _session),
+      ProfileTab(key: ValueKey('prf_$keyStr'), session: _session),
+    ];
+  }
+
+  Future<void> _syncLatestSession() async {
+    final updated = await OfflineSyncService().refreshSessionFromCloud(_session);
+    if (updated != null && mounted) {
+      setState(() {
+        _session = updated;
+        _rebuildPages();
+      });
+      await SmartReminderService().scheduleForSession(updated);
+    }
   }
 
   @override

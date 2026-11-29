@@ -52,18 +52,29 @@ class _CockpitTabState extends State<CockpitTab> {
         ? widget.logs
         : widget.logs.where((l) => l['establishment_id'] == widget.selectedSiteId).toList();
 
-    final presentCount = scopedLogs.where((l) => l['status'] == 'VALIDATED').length;
-    final lateCount = scopedLogs.where((l) => l['status'] == 'LATE').length;
-    final alertCount = scopedLogs.where((l) => l['status'] == 'ALERT').length;
-    final totalEmployees = math.max(scopedEmployees.length, presentCount + lateCount);
-    final attendanceRate = totalEmployees > 0 ? math.min(100, ((presentCount / totalEmployees) * 100).round()) : 100;
+    const onTimeStatuses = {'VALIDATED', 'VERIFIED', 'ASSISTED_VERIFIED'};
+    const alertStatuses = {'ALERT', 'FLAGGED'};
+
+    final onTimeLogs = scopedLogs.where((l) => onTimeStatuses.contains(l['status'])).toList();
+    final lateLogs = scopedLogs.where((l) => l['status'] == 'LATE').toList();
+    final alertLogs = scopedLogs.where((l) => alertStatuses.contains(l['status'])).toList();
+
+    // Compter les collaborateurs distincts présents sur la période (À l'heure ou Retard inclus dans présents sur site)
+    final presentEmpIds = scopedLogs.map((l) => l['employee_id']?.toString() ?? '').where((id) => id.isNotEmpty).toSet();
+    final presentCount = onTimeLogs.isEmpty && lateLogs.isNotEmpty ? lateLogs.length : onTimeLogs.length;
+    final lateCount = lateLogs.length;
+    final alertCount = alertLogs.length;
+    final totalEmployees = math.max(scopedEmployees.length, presentEmpIds.length);
+    final totalPresentEmployees = math.max(presentEmpIds.length, presentCount);
+    final attendanceRate = totalEmployees > 0 ? math.min(100, ((totalPresentEmployees / totalEmployees) * 100).round()) : 100;
 
     final filteredLogs = scopedLogs.where((l) {
       if (_statusFilter == 'ALL') return true;
+      if (_statusFilter == 'VALIDATED') return onTimeStatuses.contains(l['status']);
+      if (_statusFilter == 'ALERT') return alertStatuses.contains(l['status']);
       return l['status'] == _statusFilter;
     }).toList();
 
-    final presentEmpIds = scopedLogs.map((l) => l['employee_id']?.toString() ?? '').toSet();
     final absentEmployees = scopedEmployees.where((e) => !presentEmpIds.contains(e['id']?.toString())).toList();
 
     final totalFraud = (widget.fraudSummary['total_events'] as int?) ?? 0;
@@ -205,45 +216,44 @@ class _CockpitTabState extends State<CockpitTab> {
               ),
               const SizedBox(height: 14),
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      SizedBox(
-                        width: 62,
-                        height: 62,
-                        child: CustomPaint(
-                          painter: _RingPainter(rate: attendanceRate / 100.0),
-                          child: Center(
-                            child: Text(
-                              '$attendanceRate%',
-                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13.5),
-                            ),
-                          ),
+                  SizedBox(
+                    width: 66,
+                    height: 66,
+                    child: CustomPaint(
+                      painter: _RingPainter(rate: attendanceRate / 100.0),
+                      child: Center(
+                        child: Text(
+                          '$attendanceRate%',
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 14.5),
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Taux Présence', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w900)),
-                          Text(
-                            '$presentCount sur $totalEmployees sur site',
-                            style: const TextStyle(color: Color(0xFFDBEAFE), fontSize: 11, fontWeight: FontWeight.w600),
-                          ),
-                        ],
-                      ),
-                    ],
+                    ),
                   ),
-                  Row(
-                    children: [
-                      _heroStatTile('$presentCount', 'Présents', Colors.white, const Color(0xFFA7F3D0)),
-                      const SizedBox(width: 6),
-                      _heroStatTile('$lateCount', 'Retards', const Color(0xFFFDE68A), const Color(0xFFFEF3C7)),
-                      const SizedBox(width: 6),
-                      _heroStatTile('$alertCount', 'Alertes', const Color(0xFFFECDD3), const Color(0xFFFFE4E6)),
-                    ],
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Taux de Présence', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w900)),
+                        const SizedBox(height: 2),
+                        Text(
+                          '$totalPresentEmployees sur $totalEmployees collaborateurs sur site',
+                          style: const TextStyle(color: Color(0xFFDBEAFE), fontSize: 11.5, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
                   ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(child: _heroStatTile('$presentCount', 'À l\'heure', Colors.white, const Color(0xFFA7F3D0))),
+                  const SizedBox(width: 8),
+                  Expanded(child: _heroStatTile('$lateCount', 'Retards', const Color(0xFFFDE68A), const Color(0xFFFEF3C7))),
+                  const SizedBox(width: 8),
+                  Expanded(child: _heroStatTile('$alertCount', 'Alertes', const Color(0xFFFECDD3), const Color(0xFFFFE4E6))),
                 ],
               ),
             ],
@@ -357,17 +367,17 @@ class _CockpitTabState extends State<CockpitTab> {
 
   Widget _heroStatTile(String val, String label, Color valColor, Color labelColor) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
       ),
       child: Column(
         children: [
-          Text(val, style: TextStyle(color: valColor, fontSize: 15, fontWeight: FontWeight.w900, height: 1.0)),
-          const SizedBox(height: 3),
-          Text(label, style: TextStyle(color: labelColor, fontSize: 9, fontWeight: FontWeight.w800)),
+          Text(val, style: TextStyle(color: valColor, fontSize: 18, fontWeight: FontWeight.w900, height: 1.0)),
+          const SizedBox(height: 4),
+          Text(label, style: TextStyle(color: labelColor, fontSize: 10.5, fontWeight: FontWeight.w800)),
         ],
       ),
     );
@@ -499,13 +509,15 @@ class _CockpitTabState extends State<CockpitTab> {
 
     final Color badgeColor = status == 'LATE'
         ? const Color(0xFFD97706)
-        : (status == 'ALERT' ? const Color(0xFFE11D48) : const Color(0xFF059669));
-    final String statusLabel = status == 'LATE' ? 'Retard' : (status == 'ALERT' ? 'Alerte' : 'Certifié');
+        : ((status == 'ALERT' || status == 'FLAGGED') ? const Color(0xFFE11D48) : const Color(0xFF059669));
+    final String statusLabel = status == 'LATE'
+        ? 'Retard'
+        : ((status == 'ALERT' || status == 'FLAGGED') ? 'Alerte' : 'Certifié');
     final String typeLabel = switch (pType) {
-      'CHECK_IN' => 'Arrivée',
-      'BREAK_START' => 'Pause',
-      'BREAK_END' => 'Reprise',
-      'CHECK_OUT' => 'Départ',
+      'CHECK_IN' || 'checkIn' => 'Arrivée',
+      'BREAK_START' || 'breakStart' => 'Pause',
+      'BREAK_END' || 'breakEnd' => 'Reprise',
+      'CHECK_OUT' || 'checkOut' => 'Départ',
       _ => pType,
     };
 

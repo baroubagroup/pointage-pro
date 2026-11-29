@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { createClient } from '@/lib/supabase/server';
+import { getManagerFcmTopic, sendFcmTopicNotification } from '@/lib/firebase-fcm';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,6 +9,7 @@ const RISK_POINTS: Record<string, { points: number; label: string }> = {
   MOCK_GPS_DETECTED: { points: 60, label: 'Faux GPS (Mock Location) détecté' },
   MULTI_ACCOUNT_DEVICE_ATTEMPT: { points: 50, label: 'Tentative multi-comptes sur téléphone verrouillé' },
   FACE_MISMATCH_ASSISTED: { points: 35, label: 'Échec vérification Face ID (assistance collègue)' },
+  LATE_CHECKOUT_SUSPICION: { points: 35, label: 'Départ anormalement tardif (> +30 min après fin prévue)' },
   OUT_OF_GEOFENCE_ATTEMPT: { points: 20, label: 'Tentative de pointage hors périmètre GPS' },
   WIFI_BSSID_MISMATCH: { points: 15, label: 'Wi-Fi entreprise requis non détecté' },
 };
@@ -125,9 +127,31 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: insertErr.message }, { status: 500 });
     }
 
+    let pushSent = false;
+    if (tier === 'MODERATE' || tier === 'CRITICAL') {
+      const pushRes = await sendFcmTopicNotification({
+        orgId,
+        topicOverride: getManagerFcmTopic(orgId),
+        title:
+          tier === 'CRITICAL'
+            ? `Alerte Anti-Fraude Critique — ${employeeName}`
+            : `Suspicion Anti-Fraude — ${employeeName}`,
+        body: `${riskDef.label} (Score 30j : ${totalScore} pts)`,
+        data: {
+          type: 'FRAUD_SUSPICION',
+          tier,
+          org_id: orgId,
+          employee_id: employeeId,
+          reason_code: reasonCode,
+        },
+      });
+      pushSent = pushRes.sent;
+    }
+
     return NextResponse.json({
       success: true,
       tier,
+      push_sent: pushSent,
       occurrences_30d: occurrences,
       total_score_30d: totalScore,
       score_delta: riskDef.points,

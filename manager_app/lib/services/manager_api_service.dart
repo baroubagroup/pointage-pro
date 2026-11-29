@@ -722,19 +722,44 @@ class ManagerApiService {
     required String reviewedBy,
     String? notes,
   }) async {
-    final resp = await http.patch(
+    final baseBody = <String, dynamic>{
+      'status': status,
+      'reviewed_at': DateTime.now().toUtc().toIso8601String(),
+      'reviewed_by': reviewedBy,
+    };
+    final cleanNotes = notes?.trim() ?? '';
+    final fullBody = <String, dynamic>{
+      ...baseBody,
+      if (cleanNotes.isNotEmpty) 'review_notes': cleanNotes,
+    };
+
+    var resp = await http.patch(
       Uri.parse('$_supabaseUrl/rest/v1/pointage_justifications?id=eq.$justifId'),
       headers: _headers,
-      body: jsonEncode({
-        'status': status,
-        'reviewed_by': reviewedBy,
-        'review_notes': notes?.trim() ?? '',
-      }),
+      body: jsonEncode(fullBody),
     );
-    if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      throw Exception('Erreur décision arbitrage (${resp.statusCode})');
+
+    // Fallback si la colonne optionnelle review_notes n'a pas encore été ajoutée dans Supabase
+    if (resp.statusCode == 400 || resp.body.contains('review_notes')) {
+      resp = await http.patch(
+        Uri.parse('$_supabaseUrl/rest/v1/pointage_justifications?id=eq.$justifId'),
+        headers: _headers,
+        body: jsonEncode(baseBody),
+      );
     }
-    await recordAuditEvent(orgId: orgId, eventType: 'JUSTIFICATION_$status', details: {'justif_id': justifId, 'reviewed_by': reviewedBy});
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur décision arbitrage (${resp.statusCode}) : ${resp.body}');
+    }
+    await recordAuditEvent(
+      orgId: orgId,
+      eventType: 'JUSTIFICATION_$status',
+      details: {
+        'justif_id': justifId,
+        'reviewed_by': reviewedBy,
+        if (cleanNotes.isNotEmpty) 'review_notes': cleanNotes,
+      },
+    );
   }
 
   // ==================== BROADCAST PUSH & PARAMÈTRES ====================

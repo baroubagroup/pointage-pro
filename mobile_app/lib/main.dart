@@ -3,6 +3,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'models/employee_session.dart';
 import 'services/offline_sync_service.dart';
 import 'services/push_notification_service.dart';
+import 'services/smart_reminder_service.dart';
 import 'ui/enrollment_screen.dart';
 import 'ui/main_navigation_screen.dart';
 
@@ -10,15 +11,18 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('fr_FR', null);
 
-  // Initialisation du service de synchronisation et des notifications push FCM
+  // Initialisation du service de synchronisation, push FCM et rappels locaux intelligents
   final syncService = OfflineSyncService();
   await syncService.initialize();
   final pushService = PushNotificationService();
   await pushService.initialize();
+  final reminderService = SmartReminderService();
+  await reminderService.initialize();
 
   final EmployeeSession? activeSession = await syncService.getStoredEmployeeSession();
   if (activeSession != null) {
     pushService.syncOrganizationSubscription(activeSession.orgId);
+    reminderService.scheduleForSession(activeSession);
   }
 
   runApp(PointageApp(initialSession: activeSession));

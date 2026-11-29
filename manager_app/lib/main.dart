@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'services/manager_api_service.dart';
+import 'services/manager_reminder_service.dart';
 import 'ui/manager_home_screen.dart';
 import 'ui/manager_login_screen.dart';
 
@@ -10,6 +11,7 @@ void main() async {
 
   final api = ManagerApiService();
   await api.initialize();
+  await ManagerReminderService().initialize();
   final session = await api.getStoredSession();
 
   runApp(WatilloGerantApp(initialSession: session));

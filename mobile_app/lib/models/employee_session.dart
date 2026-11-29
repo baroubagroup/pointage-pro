@@ -1,3 +1,39 @@
+import 'dart:convert';
+
+class EffectiveDaySchedule {
+  final int weekday;
+  final bool isWorkingDay;
+  final String category;
+  final bool isArrivalOnly;
+  final bool isDepartureOnly;
+  final bool hasBreak;
+  final String morningStart;
+  final String morningEnd;
+  final String lunchStart;
+  final String lunchEnd;
+  final String afternoonStart;
+  final String afternoonEnd;
+  final int toleranceMinutes;
+  final bool isSpecialOverride;
+
+  const EffectiveDaySchedule({
+    required this.weekday,
+    required this.isWorkingDay,
+    required this.category,
+    required this.isArrivalOnly,
+    required this.isDepartureOnly,
+    required this.hasBreak,
+    required this.morningStart,
+    required this.morningEnd,
+    required this.lunchStart,
+    required this.lunchEnd,
+    required this.afternoonStart,
+    required this.afternoonEnd,
+    required this.toleranceMinutes,
+    this.isSpecialOverride = false,
+  });
+}
+
 class EmployeeSession {
   final String id;
   final String orgId;
@@ -21,6 +57,9 @@ class EmployeeSession {
   // Planning de travail personnalisé
   final String? scheduleId;
   final String scheduleName;
+  final String scheduleCategory;
+  final double weeklyHours;
+  final Map<String, dynamic> scheduleDayOverrides;
   final List<int> workingDays;
   final String morningStart;
   final String morningEnd;
@@ -50,14 +89,17 @@ class EmployeeSession {
     this.establishmentLng,
     this.establishmentRadius = 120.0,
     this.scheduleId,
-    this.scheduleName = "Horaire Fractionné Standard",
+    this.scheduleName = "Horaire Continu",
+    this.scheduleCategory = "Continu",
+    this.weeklyHours = 40.0,
+    this.scheduleDayOverrides = const {},
     this.workingDays = const [1, 2, 3, 4, 5],
-    this.morningStart = "07:30",
-    this.morningEnd = "12:00",
+    this.morningStart = "08:00",
+    this.morningEnd = "17:00",
     this.lunchStart = "12:00",
-    this.lunchEnd = "13:30",
-    this.afternoonStart = "13:30",
-    this.afternoonEnd = "17:30",
+    this.lunchEnd = "12:00",
+    this.afternoonStart = "08:00",
+    this.afternoonEnd = "17:00",
     this.toleranceMinutes = 15,
   });
 
@@ -83,6 +125,9 @@ class EmployeeSession {
       'establishment_radius': establishmentRadius,
       'schedule_id': scheduleId,
       'schedule_name': scheduleName,
+      'schedule_category': scheduleCategory,
+      'weekly_hours': weeklyHours,
+      'schedule_day_overrides': jsonEncode(scheduleDayOverrides),
       'working_days': workingDays.join(','),
       'morning_start': morningStart,
       'morning_end': morningEnd,
@@ -108,6 +153,26 @@ class EmployeeSession {
       }
     }
 
+    Map<String, dynamic> parsedOverrides = {};
+    final rawOv = map['schedule_day_overrides'];
+    if (rawOv is Map) {
+      parsedOverrides = Map<String, dynamic>.from(rawOv);
+    } else if (rawOv is String && rawOv.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawOv);
+        if (decoded is Map) {
+          parsedOverrides = Map<String, dynamic>.from(decoded);
+        }
+      } catch (_) {}
+    }
+
+    final rawCat = map['schedule_category']?.toString().trim();
+    final lStart = map['lunch_start']?.toString() ?? "12:00";
+    final lEnd = map['lunch_end']?.toString() ?? "12:00";
+    final inferredCat = (rawCat != null && rawCat.isNotEmpty)
+        ? rawCat
+        : ((lStart != lEnd && lStart.isNotEmpty && lEnd.isNotEmpty) ? 'Avec pause' : 'Continu');
+
     return EmployeeSession(
       id: map['id'] ?? '',
       orgId: map['org_id'] ?? '53055b65-de5a-40af-9f1c-d27bd83e7c68',
@@ -128,22 +193,81 @@ class EmployeeSession {
       establishmentLng: map['establishment_lng'] != null ? (map['establishment_lng'] as num).toDouble() : null,
       establishmentRadius: map['establishment_radius'] != null ? (map['establishment_radius'] as num).toDouble() : 120.0,
       scheduleId: map['schedule_id'],
-      scheduleName: map['schedule_name'] ?? "Horaire Fractionné Standard",
+      scheduleName: map['schedule_name'] ?? "Horaire Standard",
+      scheduleCategory: inferredCat,
+      weeklyHours: map['weekly_hours'] != null ? (map['weekly_hours'] as num).toDouble() : 40.0,
+      scheduleDayOverrides: parsedOverrides,
       workingDays: parsedDays.isNotEmpty ? parsedDays : [1, 2, 3, 4, 5],
-      morningStart: map['morning_start'] ?? "07:30",
-      morningEnd: map['morning_end'] ?? "12:00",
-      lunchStart: map['lunch_start'] ?? "12:00",
-      lunchEnd: map['lunch_end'] ?? "13:30",
-      afternoonStart: map['afternoon_start'] ?? "13:30",
-      afternoonEnd: map['afternoon_end'] ?? "17:30",
+      morningStart: map['morning_start'] ?? "08:00",
+      morningEnd: map['morning_end'] ?? "17:00",
+      lunchStart: lStart,
+      lunchEnd: lEnd,
+      afternoonStart: map['afternoon_start'] ?? "08:00",
+      afternoonEnd: map['afternoon_end'] ?? "17:00",
       toleranceMinutes: map['tolerance_minutes'] is int ? map['tolerance_minutes'] : 15,
     );
   }
 
+  String _hhmm(String? v, String fallback) {
+    if (v == null || v.trim().isEmpty) return fallback;
+    final clean = v.trim();
+    return clean.length >= 5 ? clean.substring(0, 5) : clean;
+  }
+
+  /// Retourne le planning effectif pour une date donnée (en tenant compte des Jours Spéciaux).
+  EffectiveDaySchedule effectiveScheduleForDate(DateTime date) {
+    final wd = date.weekday;
+    final rawOv = scheduleDayOverrides[wd.toString()];
+    final bool hasOv = rawOv is Map;
+    final Map<String, dynamic> ov = hasOv ? Map<String, dynamic>.from(rawOv) : {};
+
+    final isWorking = workingDays.contains(wd) || hasOv;
+    final isArrOnly = scheduleCategory == 'Arrivée seule';
+    final isDepOnly = scheduleCategory == 'Départ seul';
+
+    final mStart = _hhmm(hasOv ? ov['morning_start']?.toString() : null, morningStart);
+    final aEnd = _hhmm(hasOv ? ov['afternoon_end']?.toString() : null, afternoonEnd);
+    final lStart = _hhmm(hasOv ? ov['lunch_start']?.toString() : null, lunchStart);
+    final lEnd = _hhmm(hasOv ? ov['lunch_end']?.toString() : null, lunchEnd);
+
+    final bool hasBreak;
+    if (isArrOnly || isDepOnly) {
+      hasBreak = false;
+    } else if (hasOv && ov.containsKey('has_break')) {
+      hasBreak = ov['has_break'] == true;
+    } else if (scheduleCategory == 'Continu') {
+      hasBreak = false;
+    } else if (scheduleCategory == 'Avec pause') {
+      hasBreak = true;
+    } else {
+      hasBreak = lStart != lEnd && lStart.isNotEmpty && lEnd.isNotEmpty;
+    }
+
+    return EffectiveDaySchedule(
+      weekday: wd,
+      isWorkingDay: isWorking,
+      category: scheduleCategory,
+      isArrivalOnly: isArrOnly,
+      isDepartureOnly: isDepOnly,
+      hasBreak: hasBreak,
+      morningStart: mStart,
+      morningEnd: hasBreak ? lStart : (isArrOnly ? mStart : aEnd),
+      lunchStart: lStart,
+      lunchEnd: lEnd,
+      afternoonStart: hasBreak ? lEnd : (isDepOnly ? aEnd : mStart),
+      afternoonEnd: aEnd,
+      toleranceMinutes: isDepOnly ? 0 : toleranceMinutes,
+      isSpecialOverride: hasOv,
+    );
+  }
+
+  bool get isArrivalOnly => scheduleCategory == 'Arrivée seule';
+  bool get isDepartureOnly => scheduleCategory == 'Départ seul';
+  bool get hasBreakToday => effectiveScheduleForDate(DateTime.now()).hasBreak;
+
   /// Vérifie si aujourd'hui est un jour de travail prévu pour ce collaborateur
   bool isWorkingToday() {
-    final weekday = DateTime.now().weekday; // 1 = Lundi, ..., 7 = Dimanche
-    return workingDays.contains(weekday);
+    return effectiveScheduleForDate(DateTime.now()).isWorkingDay;
   }
 
   String get matricule => employeeMatricule ?? 'MAT-2026-001';

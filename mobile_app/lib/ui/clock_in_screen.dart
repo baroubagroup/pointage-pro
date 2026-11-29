@@ -8,6 +8,7 @@ import '../models/employee_session.dart';
 import '../models/punch_model.dart';
 import '../services/offline_sync_service.dart';
 import '../services/security_service.dart';
+import '../services/smart_reminder_service.dart';
 import 'colleague_assistance_dialog.dart';
 import 'enrollment_screen.dart';
 import 'justification_modal.dart';
@@ -56,6 +57,7 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
   String? _todayCheckOut;
   bool _hasCompletedBreakCycle = false;
   DateTime? _lastPunchActionTime;
+  bool _isFingerprintPressed = false;
 
   // Animation Radar Pulse
   late AnimationController _pulseController;
@@ -106,6 +108,7 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
     final path = await _syncService.getLocalProfilePhotoPath(widget.session.id);
     if (mounted && path != null) {
       setState(() => _localPhotoPath = path);
+      _syncService.localProfilePhotoNotifier.value = path;
     }
   }
 
@@ -283,15 +286,21 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
 
     final latest = todayPunches.first;
     final timeStr = DateFormat('HH:mm').format(latest.recordedAtUtc.toLocal());
+    final eff = widget.session.effectiveScheduleForDate(now);
 
-    // Détermination de l'état
+    // Détermination de l'état adapté au mode de couloir horaire
     DayWorkState newState = DayWorkState.notArrived;
     String newSubtitle = "";
 
     switch (latest.type) {
       case PunchType.checkIn:
-        newState = DayWorkState.working;
-        newSubtitle = "En poste depuis $timeStr • Arrivée certifiée";
+        if (eff.isArrivalOnly) {
+          newState = DayWorkState.completed;
+          newSubtitle = "Arrivée du jour validée à $timeStr ✓";
+        } else {
+          newState = DayWorkState.working;
+          newSubtitle = "En poste depuis $timeStr • Arrivée certifiée";
+        }
         break;
       case PunchType.breakStart:
         newState = DayWorkState.onBreak;
@@ -520,48 +529,65 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
     await _triggerPunch(type);
   }
 
-  /// Réouverture de journée en cas d'erreur de clic ou d'heures supplémentaires
+  /// Clôture verrouillée (anti-contournement 10h07) -> passage obligatoire par justificatif au Gérant
   Future<void> _showReopenDayDialog() async {
-    final confirm = await showDialog<bool>(
+    await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: const Row(
           children: [
-            Icon(Icons.published_with_changes_rounded, color: Color(0xFF38BDF8)),
+            Icon(Icons.lock_clock_rounded, color: Color(0xFF1D4ED8), size: 24),
             SizedBox(width: 8),
-            Text("Réouvrir la Journée", style: TextStyle(color: Colors.white, fontSize: 16)),
+            Expanded(
+              child: Text(
+                "Journée déjà clôturée",
+                style: TextStyle(color: Color(0xFF0F172A), fontSize: 16, fontWeight: FontWeight.w900),
+              ),
+            ),
           ],
         ),
         content: const Text(
-          "Avez-vous clôturé votre journée par inadvertance ou avez-vous des heures supplémentaires à effectuer ? Votre journée sera réouverte et repassera en statut 'En poste'.",
-          style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
+          "Pour garantir l'intégrité des relevés, une journée validée ne peut pas être réouverte librement.\n\nErreur de clôture ou heures supplémentaires ? Envoyez un justificatif à votre Gérant.",
+          style: TextStyle(color: Color(0xFF475569), fontSize: 13, height: 1.4),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text("Annuler", style: TextStyle(color: Color(0xFF94A3B8))),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text("Fermer", style: TextStyle(color: Color(0xFF64748B))),
           ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
+          ElevatedButton.icon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              JustificationModal.show(context, employeeId: widget.session.id);
+            },
+            icon: const Icon(Icons.assignment_late_outlined, size: 16),
+            label: const Text("Justifier au Gérant"),
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF38BDF8),
-              foregroundColor: const Color(0xFF0F172A),
+              backgroundColor: const Color(0xFF1D4ED8),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             ),
-            child: const Text("Confirmer la Réouverture"),
           ),
         ],
       ),
     );
+  }
 
-    if (confirm == true && mounted) {
-      setState(() {
-        _workState = DayWorkState.working;
-        _stateSubtitle = "Journée réouverte • En poste";
-      });
-      _showSnackbar("Journée réouverte. Vous pouvez continuer vos activités et pointer à nouveau.");
-    }
+  int _parseClockMinutes(String hhmm, int fallbackMinutes) {
+    final parts = hhmm.split(':');
+    final h = int.tryParse(parts.first.trim());
+    final m = parts.length > 1 ? int.tryParse(parts[1].trim()) : 0;
+    if (h == null || m == null) return fallbackMinutes;
+    return h * 60 + m;
+  }
+
+  String _formatMinutesHHMM(int totalMin) {
+    final safe = totalMin.clamp(0, 23 * 60 + 59);
+    final h = (safe ~/ 60).toString().padLeft(2, '0');
+    final m = (safe % 60).toString().padLeft(2, '0');
+    return '$h:$m';
   }
 
   /// Exécution du pointage avec contrôles de sécurité réels
@@ -585,11 +611,45 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
       return;
     }
 
-    // 2. Contrôle de pointage anticipé
+    // 2. Verrouillage matinal strict : interdiction d'arriver plus de 30 min avant l'heure prévue
     final now = DateTime.now();
-    if (type == PunchType.checkIn && (now.hour < 6 || (now.hour == 6 && now.minute < 30))) {
-      bool confirm = await _showAnticipatedPunchWarning();
-      if (!confirm) return;
+    final eff = widget.session.effectiveScheduleForDate(now);
+    final int currentMinutes = now.hour * 60 + now.minute;
+    final int startMinutes = _parseClockMinutes(eff.morningStart, 8 * 60);
+    final int endMinutes = _parseClockMinutes(eff.afternoonEnd, 17 * 60);
+
+    if (type == PunchType.checkIn && !eff.isDepartureOnly) {
+      final int earliestAllowed = startMinutes - 30;
+      if (currentMinutes < earliestAllowed) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+            title: const Row(
+              children: [
+                Icon(Icons.lock_clock_rounded, color: Color(0xFFF59E0B), size: 24),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text("Pointage pas encore ouvert", style: TextStyle(color: Color(0xFF0F172A), fontSize: 16, fontWeight: FontWeight.w900)),
+                ),
+              ],
+            ),
+            content: Text(
+              "Votre prise de poste est prévue à ${eff.morningStart}.\nLe pointage d'arrivée ouvre 30 minutes avant (${_formatMinutesHHMM(earliestAllowed)}).",
+              style: const TextStyle(color: Color(0xFF475569), fontSize: 13, height: 1.4),
+            ),
+            actions: [
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white),
+                child: const Text("Compris"),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
     }
 
     setState(() => _isLoading = true);
@@ -626,7 +686,30 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
         return;
       }
 
-      // 5. Création du pointage
+      // 5. Détection réelle des retards (arrivée) et départs tardifs (> +30 min après fin prévue)
+      bool isLate = false;
+      int lateMin = 0;
+      bool isLateCheckoutSuspicion = false;
+      final List<String> flags = ["GPS_CONFIRMED", "HORLOGE_UTC_OK", "FSM_STRICT"];
+
+      if (type == PunchType.checkIn && eff.isWorkingDay && !eff.isDepartureOnly) {
+        final limitMinutes = startMinutes + eff.toleranceMinutes;
+        if (currentMinutes > limitMinutes) {
+          isLate = true;
+          lateMin = currentMinutes - startMinutes;
+          flags.add("LATE");
+          flags.add("RETARD_${lateMin}MIN");
+        }
+      }
+
+      if (type == PunchType.checkOut && eff.isWorkingDay && !eff.isArrivalOnly) {
+        if (currentMinutes > endMinutes + 30) {
+          isLateCheckoutSuspicion = true;
+          flags.add("LATE_CHECKOUT_SUSPICION");
+        }
+      }
+
+      // 6. Création du pointage avec statut réel
       PunchModel punch = PunchModel(
         userId: widget.session.id,
         establishmentId: widget.session.establishmentId,
@@ -640,29 +723,38 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
         deviceId: device.deviceId,
         deviceModel: device.model,
         wifiBssid: currentBssid,
-        flagReasons: ["GPS_CONFIRMED", "HORLOGE_UTC_OK", "FSM_STRICT"],
+        flagReasons: flags,
       );
 
-      // 6. Sauvegarde locale SQLite + envoi Supabase en temps réel
+      // 7. Sauvegarde locale SQLite + envoi Supabase en temps réel + annulation rappels du jour
       await _syncService.savePunchLocally(punch);
+      if (type == PunchType.checkIn) {
+        SmartReminderService().cancelMorningRemindersForToday();
+      } else if (type == PunchType.checkOut) {
+        SmartReminderService().cancelEveningReminderForToday();
+      }
       await _refreshDayFSM();
 
-      // 7. Détection automatique de retard dynamique basée sur le planning
-      bool isLate = false;
-      int lateMin = 0;
-      if (type == PunchType.checkIn && widget.session.isWorkingToday()) {
-        final parts = widget.session.morningStart.split(':');
-        final schedHour = int.tryParse(parts[0]) ?? 7;
-        final schedMin = int.tryParse(parts.length > 1 ? parts[1] : '30') ?? 30;
-        final limitMinutes = (schedHour * 60 + schedMin) + widget.session.toleranceMinutes;
-        final currentMinutes = now.hour * 60 + now.minute;
-        if (currentMinutes > limitMinutes) {
-          isLate = true;
-          lateMin = currentMinutes - limitMinutes;
-        }
+      if (isLateCheckoutSuspicion) {
+        _syncService.reportFraudSuspicion(
+          orgId: widget.session.orgId,
+          orgCode: widget.session.orgCode,
+          employeeId: widget.session.id,
+          employeeName: widget.session.fullName,
+          reasonCode: 'LATE_CHECKOUT_SUSPICION',
+          deviceId: device.deviceId,
+          details: {
+            'delay_after_end_min': currentMinutes - endMinutes,
+            'punch_type': 'CHECK_OUT',
+          },
+        );
       }
 
-      _showSuccessDialog(punch, isLate: isLate, lateMinutes: lateMin);
+      if (isLateCheckoutSuspicion && mounted) {
+        _showLateCheckoutNeutralDialog(punch);
+      } else {
+        _showSuccessDialog(punch, isLate: isLate, lateMinutes: lateMin);
+      }
     } catch (e) {
       _showSnackbar(e.toString().replaceAll("Exception: ", ""), isError: true);
     } finally {
@@ -670,37 +762,60 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
     }
   }
 
-  Future<bool> _showAnticipatedPunchWarning() async {
-    return await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            backgroundColor: const Color(0xFF1E293B),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            title: const Row(
-              children: [
-                Icon(Icons.access_time_filled, color: Color(0xFFF59E0B)),
-                SizedBox(width: 8),
-                Text("Pointage très matinal", style: TextStyle(color: Colors.white, fontSize: 16)),
-              ],
-            ),
-            content: const Text(
-              "Votre prise de poste est programmée pour 08h00. Souhaitez-vous tout de même enregistrer une arrivée anticipée ?",
-              style: TextStyle(color: Color(0xFFCBD5E1), fontSize: 13),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text("Attendre", style: TextStyle(color: Color(0xFF94A3B8))),
+  Future<void> _showLateCheckoutNeutralDialog(PunchModel punch) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Row(
+          children: [
+            Icon(Icons.nightlight_round, color: Color(0xFFF59E0B), size: 24),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                "Départ enregistré",
+                style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w900, fontSize: 16),
               ),
-              ElevatedButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFF59E0B)),
-                child: const Text("Confirmer l'arrivée"),
-              ),
-            ],
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              "Votre départ a bien été pointé à ${DateFormat('HH:mm').format(punch.recordedAtUtc.toLocal())}.",
+              style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w700, fontSize: 13),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              "Vous pointez nettement plus tard que votre horaire habituel. Souhaitez-vous soumettre un justificatif ?",
+              style: TextStyle(color: Color(0xFF475569), fontSize: 12.5, height: 1.4),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text("Non merci", style: TextStyle(color: Color(0xFF64748B))),
           ),
-        ) ??
-        false;
+          ElevatedButton.icon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              JustificationModal.show(context, employeeId: widget.session.id);
+            },
+            icon: const Icon(Icons.assignment_late_outlined, size: 16),
+            label: const Text("Soumettre un justificatif"),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF1D4ED8),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showOutOfZoneDialog() {
@@ -941,46 +1056,68 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
   }
 
   Widget _buildTopHeader() {
-    final hasPhoto = _localPhotoPath != null && File(_localPhotoPath!).existsSync();
     return Container(
-      width: double.infinity,
-      color: const Color(0xFF1D4ED8),
+      color: const Color(0xFFF4F7FD),
       child: SafeArea(
         bottom: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-          child: Row(
-            children: [
-              // Avatar local (photo caméra live si capturée, sinon initiales)
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.3), width: 1.4),
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12.5),
-                  child: hasPhoto
-                      ? Image.file(
-                          File(_localPhotoPath!),
-                          fit: BoxFit.cover,
-                          width: 40,
-                          height: 40,
-                        )
-                      : Center(
-                          child: Text(
-                            widget.session.initials,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w900,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                ),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1D4ED8),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: const Color(0xFF60A5FA).withValues(alpha: 0.7),
+                width: 1.5,
               ),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF1D4ED8).withValues(alpha: 0.25),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                // Avatar local réactif (photo caméra live si capturée, sinon initiales)
+                ValueListenableBuilder<String?>(
+                  valueListenable: _syncService.localProfilePhotoNotifier,
+                  builder: (ctx, notifiedPath, _) {
+                    final activePath = notifiedPath ?? _localPhotoPath;
+                    final hasPhoto = activePath != null && File(activePath).existsSync();
+                    return Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.35), width: 1.4),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12.5),
+                        child: hasPhoto
+                            ? Image.file(
+                                File(activePath),
+                                fit: BoxFit.cover,
+                                width: 40,
+                                height: 40,
+                              )
+                            : Center(
+                                child: Text(
+                                  widget.session.initials,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ),
+                      ),
+                    );
+                  },
+                ),
               const SizedBox(width: 11),
               Expanded(
                 child: Column(
@@ -1040,7 +1177,8 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
                   child: const Icon(Icons.notifications_outlined, color: Colors.white, size: 19),
                 ),
               ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1179,12 +1317,33 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
   }
 
   Widget _buildFourTimeTimelineCard() {
-    final slots = [
-      ('Arrivée', _todayCheckIn),
-      ('Pause', _todayBreakStart),
-      ('Reprise', _todayBreakEnd),
-      ('Départ', _todayCheckOut),
-    ];
+    final eff = widget.session.effectiveScheduleForDate(_currentTime);
+    final List<(String, String?)> slots;
+    final String timelineTitle;
+    final String rightHoursText;
+
+    if (eff.isArrivalOnly) {
+      slots = [('Arrivée', _todayCheckIn)];
+      timelineTitle = "Ma Journée (Arrivée seule)";
+      rightHoursText = eff.isWorkingDay ? "Entrée ${eff.morningStart}" : "Repos programmé";
+    } else if (eff.isDepartureOnly) {
+      slots = [('Départ', _todayCheckOut)];
+      timelineTitle = "Ma Journée (Départ seul)";
+      rightHoursText = eff.isWorkingDay ? "Sortie ${eff.afternoonEnd}" : "Repos programmé";
+    } else if (!eff.hasBreak) {
+      slots = [('Arrivée', _todayCheckIn), ('Départ', _todayCheckOut)];
+      timelineTitle = "Ma Journée (Continu)";
+      rightHoursText = eff.isWorkingDay ? "${eff.morningStart} - ${eff.afternoonEnd}" : "Repos programmé";
+    } else {
+      slots = [
+        ('Arrivée', _todayCheckIn),
+        ('Pause', _todayBreakStart),
+        ('Reprise', _todayBreakEnd),
+        ('Départ', _todayCheckOut),
+      ];
+      timelineTitle = "Ma Journée en Direct (4 Temps)";
+      rightHoursText = eff.isWorkingDay ? "${eff.morningStart} - ${eff.afternoonEnd}" : "Repos programmé";
+    }
 
     return Container(
       width: double.infinity,
@@ -1206,13 +1365,13 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Row(
+              Row(
                 children: [
-                  Icon(Icons.schedule_rounded, color: Color(0xFF1D4ED8), size: 15),
-                  SizedBox(width: 6),
+                  const Icon(Icons.schedule_rounded, color: Color(0xFF1D4ED8), size: 15),
+                  const SizedBox(width: 6),
                   Text(
-                    "Ma Journée en Direct (4 Temps)",
-                    style: TextStyle(
+                    timelineTitle,
+                    style: const TextStyle(
                       color: Color(0xFF0F172A),
                       fontSize: 11.5,
                       fontWeight: FontWeight.w900,
@@ -1221,9 +1380,7 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
                 ],
               ),
               Text(
-                widget.session.isWorkingToday()
-                    ? "${widget.session.morningStart} - ${widget.session.afternoonEnd}"
-                    : "Repos programmé",
+                rightHoursText,
                 style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5, fontWeight: FontWeight.w700),
               ),
             ],
@@ -1408,14 +1565,21 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
       badgeFg = const Color(0xFF334155);
     }
 
+    final eff = widget.session.effectiveScheduleForDate(_currentTime);
     switch (_workState) {
       case DayWorkState.notArrived:
-        actionTitle = "Pointer mon Arrivée";
-        shortLabel = _isInGeofence ? "POINTER" : "HORS ZONE";
-        punchType = PunchType.checkIn;
+        if (eff.isDepartureOnly) {
+          actionTitle = "Pointer mon Départ (Sortie)";
+          shortLabel = _isInGeofence ? "SORTIE" : "HORS ZONE";
+          punchType = PunchType.checkOut;
+        } else {
+          actionTitle = eff.isArrivalOnly ? "Valider mon Arrivée" : "Pointer mon Arrivée";
+          shortLabel = _isInGeofence ? "POINTER" : "HORS ZONE";
+          punchType = PunchType.checkIn;
+        }
         break;
       case DayWorkState.working:
-        if (_hasCompletedBreakCycle) {
+        if (!eff.hasBreak || _hasCompletedBreakCycle) {
           actionTitle = "Pointer mon Départ (Sortie)";
           shortLabel = _isInGeofence ? "SORTIE" : "HORS ZONE";
           punchType = PunchType.checkOut;
@@ -1431,7 +1595,7 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
         punchType = PunchType.breakEnd;
         break;
       case DayWorkState.completed:
-        actionTitle = "Journée Clôturée";
+        actionTitle = eff.isArrivalOnly ? "Arrivée du jour validée ✓" : "Journée Clôturée ✓";
         shortLabel = "TERMINÉ";
         punchType = PunchType.checkOut;
         break;
@@ -1503,6 +1667,18 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
 
           // GRAND CAPTEUR EMPREINTE VIVANT BLEU ROYAL WATILLO (7 TRAITS)
           GestureDetector(
+            onTapDown: _isLoading
+                ? null
+                : (_) {
+                    HapticFeedback.lightImpact();
+                    setState(() => _isFingerprintPressed = true);
+                  },
+            onTapCancel: () {
+              if (_isFingerprintPressed) setState(() => _isFingerprintPressed = false);
+            },
+            onTapUp: (_) {
+              if (_isFingerprintPressed) setState(() => _isFingerprintPressed = false);
+            },
             onTap: _isLoading
                 ? null
                 : () {
@@ -1513,107 +1689,125 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
                       _handlePunchWithGuardrails(punchType);
                     }
                   },
-            child: AnimatedBuilder(
-              animation: _pulseAnimation,
-              builder: (ctx, _) {
-                final pulse = _pulseAnimation.value;
-                return SizedBox(
-                  width: 176,
-                  height: 176,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      // Onde radar externe respirante
-                      Container(
-                        width: 162 + (14 * pulse),
-                        height: 162 + (14 * pulse),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: sensorTint.withValues(alpha: 0.14 * (1.2 - pulse).clamp(0.2, 1.0)),
-                        ),
-                      ),
-                      // Anneau intermédiaire bleu clair
-                      Container(
-                        width: 152,
-                        height: 152,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: sensorTint.withValues(alpha: 0.12),
-                          border: Border.all(
-                            color: sensorTint.withValues(alpha: 0.45),
-                            width: 1.8,
+            child: AnimatedScale(
+              scale: _isFingerprintPressed ? 0.90 : 1.0,
+              duration: const Duration(milliseconds: 110),
+              curve: Curves.easeOutCubic,
+              child: AnimatedBuilder(
+                animation: _pulseAnimation,
+                builder: (ctx, _) {
+                  final pulse = _pulseAnimation.value;
+                  return SizedBox(
+                    width: 176,
+                    height: 176,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        // Onde radar externe respirante
+                        Container(
+                          width: 162 + (14 * pulse),
+                          height: 162 + (14 * pulse),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: sensorTint.withValues(alpha: (_isFingerprintPressed ? 0.28 : 0.14) * (1.2 - pulse).clamp(0.2, 1.0)),
                           ),
                         ),
-                      ),
-                      // Bouton tactile central Watillo 7 traits
-                      Container(
-                        width: 132,
-                        height: 132,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: LinearGradient(
-                            colors: !_isInGeofence
-                                ? const [Color(0xFFFFF1F2), Color(0xFFFFE4E6)]
-                                : (_workState == DayWorkState.completed
-                                    ? const [Color(0xFFF1F5F9), Color(0xFFE2E8F0)]
-                                    : const [Color(0xFFEFF6FF), Color(0xFFDBEAFE), Color(0xFFBFDBFE)]),
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          border: Border.all(color: sensorBorder, width: 3.5),
-                          boxShadow: [
-                            BoxShadow(
-                              color: sensorTint.withValues(alpha: 0.28),
-                              blurRadius: 22,
-                              offset: const Offset(0, 8),
+                        // Anneau intermédiaire bleu clair
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 140),
+                          width: _isFingerprintPressed ? 158 : 152,
+                          height: _isFingerprintPressed ? 158 : 152,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: sensorTint.withValues(alpha: _isFingerprintPressed ? 0.22 : 0.12),
+                            border: Border.all(
+                              color: sensorTint.withValues(alpha: _isFingerprintPressed ? 0.85 : 0.45),
+                              width: _isFingerprintPressed ? 2.6 : 1.8,
                             ),
-                          ],
+                          ),
                         ),
-                        child: Center(
-                          child: _isLoading
-                              ? CircularProgressIndicator(color: sensorBorder, strokeWidth: 3)
-                              : Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    WatilloLogoMark(
-                                      size: 64,
-                                      color: sensorBorder,
-                                      accentColor: !_isInGeofence
-                                          ? const Color(0xFFBE123C)
-                                          : const Color(0xFF10B981),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      shortLabel,
-                                      style: TextStyle(
-                                        color: sensorBorder,
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.w900,
-                                        letterSpacing: 1.1,
+                        // Bouton tactile central Watillo 7 traits
+                        Container(
+                          width: 132,
+                          height: 132,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              colors: !_isInGeofence
+                                  ? const [Color(0xFFFFF1F2), Color(0xFFFFE4E6)]
+                                  : (_workState == DayWorkState.completed
+                                      ? const [Color(0xFFF1F5F9), Color(0xFFE2E8F0)]
+                                      : const [Color(0xFFEFF6FF), Color(0xFFDBEAFE), Color(0xFFBFDBFE)]),
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            border: Border.all(color: sensorBorder, width: _isFingerprintPressed ? 4.2 : 3.5),
+                            boxShadow: [
+                              BoxShadow(
+                                color: sensorTint.withValues(alpha: _isFingerprintPressed ? 0.45 : 0.28),
+                                blurRadius: _isFingerprintPressed ? 28 : 22,
+                                offset: const Offset(0, 8),
+                              ),
+                            ],
+                          ),
+                          child: Center(
+                            child: _isLoading
+                                ? Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      SizedBox(
+                                        width: 72,
+                                        height: 72,
+                                        child: CircularProgressIndicator(color: sensorBorder, strokeWidth: 3.5),
                                       ),
-                                    ),
-                                  ],
-                                ),
+                                      WatilloLogoMark(size: 40, color: sensorBorder, accentColor: const Color(0xFF10B981)),
+                                    ],
+                                  )
+                                : Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      WatilloLogoMark(
+                                        size: 64,
+                                        color: sensorBorder,
+                                        accentColor: !_isInGeofence
+                                            ? const Color(0xFFBE123C)
+                                            : const Color(0xFF10B981),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        shortLabel,
+                                        style: TextStyle(
+                                          color: sensorBorder,
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: 1.1,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                );
-              },
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
           ),
           const SizedBox(height: 10),
-          const Text(
-            "Posez votre pouce sur l'empreinte pour valider",
+          Text(
+            _workState == DayWorkState.completed
+                ? "Erreur de clôture ? Appuyez pour justifier au Gérant"
+                : "Posez votre pouce sur l'empreinte pour valider",
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               color: Color(0xFF64748B),
               fontSize: 11,
               fontWeight: FontWeight.w700,
             ),
           ),
 
-          if (_workState == DayWorkState.working && !_hasCompletedBreakCycle) ...[
+          if (eff.hasBreak && _workState == DayWorkState.working && !_hasCompletedBreakCycle) ...[
             const SizedBox(height: 12),
             InkWell(
               onTap: _isLoading ? null : () => _handlePunchWithGuardrails(PunchType.checkOut),

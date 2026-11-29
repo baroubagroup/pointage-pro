@@ -186,6 +186,7 @@ CREATE TABLE IF NOT EXISTS pointage_justifications (
 ALTER TABLE pointage_justifications ADD COLUMN IF NOT EXISTS org_id UUID REFERENCES pointage_organizations(id) ON DELETE CASCADE;
 ALTER TABLE pointage_justifications ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
 ALTER TABLE pointage_justifications ADD COLUMN IF NOT EXISTS reviewed_by TEXT;
+ALTER TABLE pointage_justifications ADD COLUMN IF NOT EXISTS review_notes TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_pointage_justif_org ON pointage_justifications(org_id, created_at DESC);
 

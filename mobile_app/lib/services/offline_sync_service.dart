@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
@@ -50,6 +51,9 @@ class OfflineSyncService {
 
   final _pendingCountController = StreamController<int>.broadcast();
   Stream<int> get pendingCountStream => _pendingCountController.stream;
+
+  /// Notifieur réactif pour synchroniser instantanément la photo de profil entre ProfilTab et ClockInScreen.
+  final ValueNotifier<String?> localProfilePhotoNotifier = ValueNotifier<String?>(null);
 
   Map<String, String> get _headers => {
     "Content-Type": "application/json",
@@ -101,6 +105,15 @@ class OfflineSyncService {
       if (!cols.contains('org_code')) {
         await db.execute("ALTER TABLE employee_session ADD COLUMN org_code TEXT");
       }
+      if (!cols.contains('schedule_category')) {
+        await db.execute("ALTER TABLE employee_session ADD COLUMN schedule_category TEXT DEFAULT 'Continu'");
+      }
+      if (!cols.contains('weekly_hours')) {
+        await db.execute("ALTER TABLE employee_session ADD COLUMN weekly_hours REAL DEFAULT 40.0");
+      }
+      if (!cols.contains('schedule_day_overrides')) {
+        await db.execute("ALTER TABLE employee_session ADD COLUMN schedule_day_overrides TEXT DEFAULT '{}'");
+      }
     } catch (_) {}
   }
 
@@ -138,6 +151,9 @@ class OfflineSyncService {
             establishment_radius REAL,
             schedule_id TEXT,
             schedule_name TEXT,
+            schedule_category TEXT,
+            weekly_hours REAL,
+            schedule_day_overrides TEXT,
             working_days TEXT,
             morning_start TEXT,
             morning_end TEXT,
@@ -214,7 +230,7 @@ class OfflineSyncService {
     final encodedToken = Uri.encodeQueryComponent(cleanToken);
     // 1. Recherche de l'employé dans Supabase avec établissement, organisation et planning
     Uri buildUrl() => Uri.parse(
-      "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code),pointage_establishments(id,name,latitude,longitude,radius_meters),pointage_schedules(id,name,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&or=(enrollment_token.eq.$encodedToken,enrollment_token.ilike.%25$encodedToken%25)&limit=1"
+      "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code,security_config),pointage_establishments(id,name,latitude,longitude,radius_meters),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&or=(enrollment_token.eq.$encodedToken,enrollment_token.ilike.%25$encodedToken%25)&limit=1"
     );
 
     late http.Response response;
@@ -245,58 +261,28 @@ class OfflineSyncService {
     }
 
     final emp = data.first;
-    final empId = emp['id'] as String;
-    final fullName = emp['full_name'] as String;
-    final phone = emp['phone'] as String? ?? '';
-    final role = emp['role'] as String? ?? 'EMPLOYEE';
-    final token = emp['enrollment_token'] as String? ?? cleanToken;
-    final establishmentId = emp['default_establishment_id'] as String? ?? '00000000-0000-0000-0000-000000000010';
-    
     // Données de l'organisation rattachée
     final orgData = emp['pointage_organizations'];
-    final orgId = (emp['org_id'] as String?) ?? (orgData?['id'] as String?) ?? '53055b65-de5a-40af-9f1c-d27bd83e7c68';
-    final orgName = (orgData?['name'] as String?) ?? 'Watillo Enterprise';
-    final orgCode = (orgData?['org_code'] as String?) ?? 'ORG-PRO';
+    final session = _buildSessionFromSupabaseEmp(
+      emp,
+      orgData: orgData is Map ? Map<String, dynamic>.from(orgData) : null,
+      deviceId: deviceId,
+      deviceModel: deviceModel,
+      fallbackToken: cleanToken,
+    );
 
     // Garde Anti-Multi-Compte sur ce téléphone
     await _enforceSingleAccountDeviceGuard(
-      targetEmployeeId: empId,
-      targetEmployeeName: fullName,
-      orgId: orgId,
-      orgCode: orgCode,
+      targetEmployeeId: session.id,
+      targetEmployeeName: session.fullName,
+      orgId: session.orgId,
+      orgCode: session.orgCode,
       deviceId: deviceId,
     );
 
-    // Données de l'établissement
-    final estData = emp['pointage_establishments'];
-    final establishmentName = estData?['name'] as String? ?? 'Siège Principal Bobo-Dioulasso';
-    final establishmentLat = estData?['latitude'] != null ? (estData['latitude'] as num).toDouble() : 11.24700;
-    final establishmentLng = estData?['longitude'] != null ? (estData['longitude'] as num).toDouble() : -4.29180;
-    final establishmentRadius = estData?['radius_meters'] != null ? (estData['radius_meters'] as num).toDouble() : 120.0;
-
-    // Données du planning
-    final schedData = emp['pointage_schedules'];
-    final scheduleId = emp['schedule_id'] as String?;
-    final scheduleName = schedData?['name'] as String? ?? 'Horaire Fractionné Standard (Lun - Ven)';
-    List<int> workingDays = [1, 2, 3, 4, 5];
-    if (schedData?['working_days'] != null) {
-      workingDays = List<int>.from(schedData['working_days'].map((e) => (e as num).toInt()));
-    }
-    final morningStart = (schedData?['morning_start'] as String? ?? '07:30').sliceSafe(0, 5);
-    final morningEnd = (schedData?['morning_end'] as String? ?? '12:00').sliceSafe(0, 5);
-    final lunchStart = (schedData?['lunch_start'] as String? ?? '12:00').sliceSafe(0, 5);
-    final lunchEnd = (schedData?['lunch_end'] as String? ?? '13:30').sliceSafe(0, 5);
-    final afternoonStart = (schedData?['afternoon_start'] as String? ?? '13:30').sliceSafe(0, 5);
-    final afternoonEnd = (schedData?['afternoon_end'] as String? ?? '17:30').sliceSafe(0, 5);
-    final toleranceMinutes = schedData?['tolerance_minutes'] is int ? schedData['tolerance_minutes'] as int : 15;
-
-    final matricule = emp['employee_matricule'] as String?;
-    final faceVector = emp['face_embedding_vector'] as String?;
-    final faceUpdateCount = emp['face_update_count'] is int ? emp['face_update_count'] as int : 0;
-
     // 2. Scellement matériel du smartphone (Device Binding) dans Supabase
     try {
-      final patchUrl = Uri.parse("$_supabaseUrl/rest/v1/pointage_employees?id=eq.$empId");
+      final patchUrl = Uri.parse("$_supabaseUrl/rest/v1/pointage_employees?id=eq.${session.id}");
       await http.patch(
         patchUrl,
         headers: _headers,
@@ -310,40 +296,8 @@ class OfflineSyncService {
       print("Avertissement mise à jour device_id: $e");
     }
 
-    // 3. Création et stockage persistant de la session
-    final session = EmployeeSession(
-      id: empId,
-      orgId: orgId,
-      orgName: orgName,
-      orgCode: orgCode,
-      fullName: fullName,
-      phone: phone,
-      role: role,
-      enrollmentToken: token,
-      establishmentId: establishmentId,
-      establishmentName: establishmentName,
-      boundDeviceId: deviceId,
-      deviceModel: deviceModel,
-      employeeMatricule: matricule,
-      faceEmbeddingVector: faceVector,
-      faceUpdateCount: faceUpdateCount,
-      establishmentLat: establishmentLat,
-      establishmentLng: establishmentLng,
-      establishmentRadius: establishmentRadius,
-      scheduleId: scheduleId,
-      scheduleName: scheduleName,
-      workingDays: workingDays,
-      morningStart: morningStart,
-      morningEnd: morningEnd,
-      lunchStart: lunchStart,
-      lunchEnd: lunchEnd,
-      afternoonStart: afternoonStart,
-      afternoonEnd: afternoonEnd,
-      toleranceMinutes: toleranceMinutes,
-    );
-
     await saveEmployeeSession(session);
-    await saveDeviceLock(empId, orgId);
+    await saveDeviceLock(session.id, session.orgId);
     return session;
   }
 
@@ -440,7 +394,7 @@ class OfflineSyncService {
 
     // 2. Recherche du collaborateur/élève (par matricule/jeton, ou par appareil déjà enregistré)
     const empSelect =
-        "*,pointage_establishments(id,name,latitude,longitude,radius_meters),pointage_schedules(id,name,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)";
+        "*,pointage_establishments(id,name,latitude,longitude,radius_meters),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)";
     List<dynamic> empList = [];
 
     if (cleanMat.isNotEmpty) {
@@ -615,128 +569,145 @@ class OfflineSyncService {
       print("Erreur binding device: $e");
     }
 
-    // Extraction données pour Session
-    final fullName = emp['full_name'] as String;
-    final phone = emp['phone'] as String? ?? '';
-    final role = emp['role'] as String? ?? 'EMPLOYEE';
-    final token = emp['enrollment_token'] as String? ?? 'PPRO-ACTIVE';
-    final establishmentId = emp['default_establishment_id'] as String? ?? '00000000-0000-0000-0000-000000000010';
-    final estData = emp['pointage_establishments'];
-    final establishmentName = estData?['name'] as String? ?? orgName;
-    final establishmentLat = estData?['latitude'] != null ? (estData['latitude'] as num).toDouble() : 11.24700;
-    final establishmentLng = estData?['longitude'] != null ? (estData['longitude'] as num).toDouble() : -4.29180;
-    final establishmentRadius = estData?['radius_meters'] != null ? (estData['radius_meters'] as num).toDouble() : 120.0;
+    final session = _buildSessionFromSupabaseEmp(
+      emp,
+      orgData: org is Map ? Map<String, dynamic>.from(org) : null,
+      deviceId: deviceId,
+      deviceModel: deviceModel,
+      fallbackOrgCode: cleanOrg,
+      fallbackMat: cleanMat,
+    );
 
+    await saveEmployeeSession(session);
+    await saveDeviceLock(session.id, session.orgId);
+    return session;
+  }
+
+  EmployeeSession _buildSessionFromSupabaseEmp(
+    Map<String, dynamic> emp, {
+    Map<String, dynamic>? orgData,
+    required String deviceId,
+    required String deviceModel,
+    String? fallbackOrgCode,
+    String? fallbackToken,
+    String? fallbackMat,
+  }) {
+    final orgId = (emp['org_id'] as String?) ?? (orgData?['id'] as String?) ?? '53055b65-de5a-40af-9f1c-d27bd83e7c68';
+    final orgName = (orgData?['name'] as String?) ?? 'Watillo Enterprise';
+    final orgCode = (orgData?['org_code'] as String?) ?? fallbackOrgCode ?? 'ORG-PRO';
+    final estData = emp['pointage_establishments'];
     final schedData = emp['pointage_schedules'];
     final scheduleId = emp['schedule_id'] as String?;
-    final scheduleName = schedData?['name'] as String? ?? 'Horaire Standard';
+
     List<int> workingDays = [1, 2, 3, 4, 5];
     if (schedData?['working_days'] != null) {
       workingDays = List<int>.from(schedData['working_days'].map((e) => (e as num).toInt()));
     }
-    final morningStart = (schedData?['morning_start'] as String? ?? '07:30').sliceSafe(0, 5);
-    final morningEnd = (schedData?['morning_end'] as String? ?? '12:00').sliceSafe(0, 5);
-    final lunchStart = (schedData?['lunch_start'] as String? ?? '12:00').sliceSafe(0, 5);
-    final lunchEnd = (schedData?['lunch_end'] as String? ?? '13:30').sliceSafe(0, 5);
-    final afternoonStart = (schedData?['afternoon_start'] as String? ?? '13:30').sliceSafe(0, 5);
-    final afternoonEnd = (schedData?['afternoon_end'] as String? ?? '17:30').sliceSafe(0, 5);
-    final toleranceMinutes = schedData?['tolerance_minutes'] is int ? schedData['tolerance_minutes'] as int : 15;
 
-    final matricule = emp['employee_matricule'] as String? ?? cleanMat;
-    final faceVector = emp['face_embedding_vector'] as String?;
-    final faceUpdateCount = emp['face_update_count'] is int ? emp['face_update_count'] as int : 0;
+    final secCfg = (orgData?['security_config'] is Map)
+        ? Map<String, dynamic>.from(orgData!['security_config'])
+        : <String, dynamic>{};
+    final allOverrides = (secCfg['schedule_day_overrides'] is Map)
+        ? Map<String, dynamic>.from(secCfg['schedule_day_overrides'])
+        : <String, dynamic>{};
+    Map<String, dynamic> schedOverrides = {};
+    if (scheduleId != null && allOverrides[scheduleId] is Map) {
+      schedOverrides = Map<String, dynamic>.from(allOverrides[scheduleId]);
+    }
 
-    final session = EmployeeSession(
-      id: empId,
+    final lunchStartRaw = (schedData?['lunch_start'] as String? ?? '').trim();
+    final lunchEndRaw = (schedData?['lunch_end'] as String? ?? '').trim();
+    final rawCategory = (schedData?['category'] as String?)?.trim();
+    final scheduleCategory = (rawCategory != null && rawCategory.isNotEmpty)
+        ? rawCategory
+        : ((lunchStartRaw.isNotEmpty && lunchEndRaw.isNotEmpty && lunchStartRaw != lunchEndRaw)
+            ? 'Avec pause'
+            : 'Continu');
+
+    return EmployeeSession(
+      id: emp['id'] as String,
       orgId: orgId,
       orgName: orgName,
-      orgCode: (org['org_code'] as String?) ?? cleanOrg,
-      fullName: fullName,
-      phone: phone,
-      role: role,
-      enrollmentToken: token,
-      establishmentId: establishmentId,
-      establishmentName: establishmentName,
+      orgCode: orgCode,
+      fullName: emp['full_name'] as String? ?? 'Collaborateur',
+      phone: emp['phone'] as String? ?? '',
+      role: emp['role'] as String? ?? 'EMPLOYEE',
+      enrollmentToken: emp['enrollment_token'] as String? ?? fallbackToken ?? 'PPRO-ACTIVE',
+      establishmentId: emp['default_establishment_id'] as String? ?? '00000000-0000-0000-0000-000000000010',
+      establishmentName: estData?['name'] as String? ?? orgName,
       boundDeviceId: deviceId,
       deviceModel: deviceModel,
-      employeeMatricule: matricule,
-      faceEmbeddingVector: faceVector,
-      faceUpdateCount: faceUpdateCount,
-      establishmentLat: establishmentLat,
-      establishmentLng: establishmentLng,
-      establishmentRadius: establishmentRadius,
+      employeeMatricule: emp['employee_matricule'] as String? ?? fallbackMat,
+      faceEmbeddingVector: emp['face_embedding_vector'] as String?,
+      faceUpdateCount: emp['face_update_count'] is int ? emp['face_update_count'] as int : 0,
+      establishmentLat: estData?['latitude'] != null ? (estData['latitude'] as num).toDouble() : 11.24700,
+      establishmentLng: estData?['longitude'] != null ? (estData['longitude'] as num).toDouble() : -4.29180,
+      establishmentRadius: estData?['radius_meters'] != null ? (estData['radius_meters'] as num).toDouble() : 120.0,
       scheduleId: scheduleId,
-      scheduleName: scheduleName,
+      scheduleName: schedData?['name'] as String? ?? 'Horaire Standard',
+      scheduleCategory: scheduleCategory,
+      weeklyHours: schedData?['weekly_hours'] != null ? (schedData['weekly_hours'] as num).toDouble() : 40.0,
+      scheduleDayOverrides: schedOverrides,
       workingDays: workingDays,
-      morningStart: morningStart,
-      morningEnd: morningEnd,
-      lunchStart: lunchStart,
-      lunchEnd: lunchEnd,
-      afternoonStart: afternoonStart,
-      afternoonEnd: afternoonEnd,
-      toleranceMinutes: toleranceMinutes,
+      morningStart: (schedData?['morning_start'] as String? ?? '08:00').sliceSafe(0, 5),
+      morningEnd: (schedData?['morning_end'] as String? ?? '17:00').sliceSafe(0, 5),
+      lunchStart: (lunchStartRaw.isNotEmpty ? lunchStartRaw : '12:00').sliceSafe(0, 5),
+      lunchEnd: (lunchEndRaw.isNotEmpty ? lunchEndRaw : '12:00').sliceSafe(0, 5),
+      afternoonStart: (schedData?['afternoon_start'] as String? ?? '08:00').sliceSafe(0, 5),
+      afternoonEnd: (schedData?['afternoon_end'] as String? ?? '17:00').sliceSafe(0, 5),
+      toleranceMinutes: schedData?['tolerance_minutes'] is int ? schedData['tolerance_minutes'] as int : 15,
     );
+  }
 
-    await saveEmployeeSession(session);
-    await saveDeviceLock(empId, orgId);
-    return session;
+  /// Synchronise silencieusement le planning, le site et les Jours Spéciaux depuis Supabase.
+  Future<EmployeeSession?> refreshSessionFromCloud(EmployeeSession current) async {
+    try {
+      final Uri url = Uri.parse(
+        "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code,security_config),pointage_establishments(id,name,latitude,longitude,radius_meters),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&id=eq.${current.id}&limit=1",
+      );
+      final resp = await http.get(url, headers: _headers).timeout(const Duration(seconds: 7));
+      if (resp.statusCode == 200) {
+        final List<dynamic> rows = jsonDecode(resp.body);
+        if (rows.isNotEmpty) {
+          final emp = Map<String, dynamic>.from(rows.first);
+          final orgData = emp['pointage_organizations'];
+          final updated = _buildSessionFromSupabaseEmp(
+            emp,
+            orgData: orgData is Map ? Map<String, dynamic>.from(orgData) : null,
+            deviceId: current.boundDeviceId ?? '',
+            deviceModel: current.deviceModel ?? 'Smartphone Sécurisé',
+            fallbackOrgCode: current.orgCode,
+            fallbackToken: current.enrollmentToken,
+            fallbackMat: current.employeeMatricule,
+          );
+          await saveEmployeeSession(updated);
+          return updated;
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   /// Vérifie si l'appareil a été enrôlé en mode inversé par le superviseur
   Future<EmployeeSession?> checkReverseEnrollment(String deviceId) async {
     try {
       final Uri url = Uri.parse(
-        "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code),pointage_establishments(id,name,latitude,longitude,radius_meters),pointage_schedules(id,name,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&bound_device_id=eq.$deviceId&is_enrolled=eq.true&limit=1"
+        "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code,security_config),pointage_establishments(id,name,latitude,longitude,radius_meters),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&bound_device_id=eq.$deviceId&is_enrolled=eq.true&limit=1"
       );
       final response = await http.get(url, headers: _headers);
       if (response.statusCode == 200) {
         final List<dynamic> data = jsonDecode(response.body);
         if (data.isNotEmpty) {
-          final emp = data.first;
+          final emp = Map<String, dynamic>.from(data.first);
           final orgData = emp['pointage_organizations'];
-          final orgId = (emp['org_id'] as String?) ?? (orgData?['id'] as String?) ?? '53055b65-de5a-40af-9f1c-d27bd83e7c68';
-          final orgName = (orgData?['name'] as String?) ?? 'Watillo Enterprise';
-          final orgCode = (orgData?['org_code'] as String?) ?? 'ORG-PRO';
-
-          final estData = emp['pointage_establishments'];
-          final schedData = emp['pointage_schedules'];
-
-          List<int> workingDays = [1, 2, 3, 4, 5];
-          if (schedData?['working_days'] != null) {
-            workingDays = List<int>.from(schedData['working_days'].map((e) => (e as num).toInt()));
-          }
-
-          final session = EmployeeSession(
-            id: emp['id'],
-            orgId: orgId,
-            orgName: orgName,
-            orgCode: orgCode,
-            fullName: emp['full_name'],
-            phone: emp['phone'] ?? '',
-            role: emp['role'] ?? 'EMPLOYEE',
-            enrollmentToken: emp['enrollment_token'] ?? '',
-            establishmentId: emp['default_establishment_id'] ?? '00000000-0000-0000-0000-000000000010',
-            establishmentName: estData?['name'] ?? 'Siège Principal Bobo-Dioulasso',
-            boundDeviceId: deviceId,
+          final session = _buildSessionFromSupabaseEmp(
+            emp,
+            orgData: orgData is Map ? Map<String, dynamic>.from(orgData) : null,
+            deviceId: deviceId,
             deviceModel: emp['device_model'] ?? 'Smartphone Sécurisé',
-            employeeMatricule: emp['employee_matricule'],
-            faceEmbeddingVector: emp['face_embedding_vector'],
-            faceUpdateCount: emp['face_update_count'] ?? 0,
-            establishmentLat: estData?['latitude'] != null ? (estData['latitude'] as num).toDouble() : 11.24700,
-            establishmentLng: estData?['longitude'] != null ? (estData['longitude'] as num).toDouble() : -4.29180,
-            establishmentRadius: estData?['radius_meters'] != null ? (estData['radius_meters'] as num).toDouble() : 120.0,
-            scheduleId: emp['schedule_id'],
-            scheduleName: schedData?['name'] ?? "Horaire Fractionné Standard (Lun - Ven)",
-            workingDays: workingDays,
-            morningStart: (schedData?['morning_start'] as String? ?? '07:30').sliceSafe(0, 5),
-            morningEnd: (schedData?['morning_end'] as String? ?? '12:00').sliceSafe(0, 5),
-            lunchStart: (schedData?['lunch_start'] as String? ?? '12:00').sliceSafe(0, 5),
-            lunchEnd: (schedData?['lunch_end'] as String? ?? '13:30').sliceSafe(0, 5),
-            afternoonStart: (schedData?['afternoon_start'] as String? ?? '13:30').sliceSafe(0, 5),
-            afternoonEnd: (schedData?['afternoon_end'] as String? ?? '17:30').sliceSafe(0, 5),
-            toleranceMinutes: schedData?['tolerance_minutes'] is int ? schedData['tolerance_minutes'] as int : 15,
           );
           await saveEmployeeSession(session);
+          await saveDeviceLock(session.id, session.orgId);
           return session;
         }
       }
@@ -871,11 +842,25 @@ class OfflineSyncService {
         final bool isAssisted = (map['is_assisted'] == 1);
         final String? assistedBy = map['assisted_by_employee_id'];
 
+        final bool isLate = punch.flagReasons.contains('LATE') ||
+            punch.flagReasons.any((r) => r.startsWith('RETARD_'));
+        final bool isFlagged = punch.flagReasons.contains('LATE_CHECKOUT_SUSPICION');
+        final String resolvedStatus = isLate
+            ? "LATE"
+            : (isFlagged
+                ? "FLAGGED"
+                : (isAssisted ? "ASSISTED_VERIFIED" : "VERIFIED"));
+        final List<String> resolvedFlags = punch.flagReasons.isNotEmpty
+            ? punch.flagReasons
+            : (isAssisted
+                ? ["ASSISTANCE_COLLEGUE", "VISAGE_CERTIFIE"]
+                : ["GPS_CONFIRMED", "HORLOGE_UTC_OK"]);
+
         final payload = {
           "org_id": orgId,
           "employee_id": punch.userId,
           "establishment_id": punch.establishmentId,
-          "punch_type": punch.type.name,
+          "punch_type": _toCanonicalPunchType(punch.type),
           "recorded_at_utc": punch.recordedAtUtc.toIso8601String(),
           "synced_at_utc": DateTime.now().toUtc().toIso8601String(),
           "is_offline_sync": true,
@@ -887,8 +872,8 @@ class OfflineSyncService {
           "device_model": punch.deviceModel,
           "wifi_bssid": punch.wifiBssid,
           "is_mock_location": punch.isMockLocation,
-          "status": isAssisted ? "ASSISTED_VERIFIED" : "VERIFIED",
-          "flag_reasons": isAssisted ? ["ASSISTANCE_COLLEGUE", "VISAGE_CERTIFIE"] : ["GPS_CONFIRMED", "HORLOGE_UTC_OK"],
+          "status": resolvedStatus,
+          "flag_reasons": resolvedFlags,
           "is_assisted": isAssisted,
           "assisted_by_employee_id": assistedBy,
         };
@@ -953,6 +938,19 @@ class OfflineSyncService {
 
   // ==================== JUSTIFICATIONS DES RETARDS ====================
 
+  String _toCanonicalPunchType(PunchType type) {
+    switch (type) {
+      case PunchType.checkIn:
+        return 'CHECK_IN';
+      case PunchType.checkOut:
+        return 'CHECK_OUT';
+      case PunchType.breakStart:
+        return 'BREAK_START';
+      case PunchType.breakEnd:
+        return 'BREAK_END';
+    }
+  }
+
   Future<bool> submitJustification({
     required String employeeId,
     required String category,
@@ -960,18 +958,37 @@ class OfflineSyncService {
     String? punchId,
   }) async {
     try {
+      final session = await getStoredEmployeeSession();
       final Uri postUrl = Uri.parse("$_supabaseUrl/rest/v1/pointage_justifications");
       final response = await http.post(
         postUrl,
         headers: _headers,
         body: jsonEncode({
+          if (session != null && session.orgId.isNotEmpty) "org_id": session.orgId,
           "employee_id": employeeId,
           "punch_id": punchId,
           "reason_text": "[$category] $reasonText",
           "status": "PENDING",
         }),
       );
-      return response.statusCode == 201 || response.statusCode == 200;
+      final ok = response.statusCode == 201 || response.statusCode == 200;
+      if (ok && session != null && session.orgId.isNotEmpty) {
+        // Notification temps réel vers Watillo Gérant (sans bloquer la réponse UX)
+        http
+            .post(
+              Uri.parse("$_apiBaseUrl/api/justifications/notify"),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                "org_id": session.orgId,
+                "employee_name": session.fullName,
+                "category": category,
+                "reason": reasonText,
+              }),
+            )
+            .timeout(const Duration(seconds: 5))
+            .catchError((_) => http.Response('', 500));
+      }
+      return ok;
     } catch (e) {
       print("Erreur submitJustification: $e");
       return false;
@@ -1047,6 +1064,9 @@ class OfflineSyncService {
             establishmentRadius: currentSession.establishmentRadius,
             scheduleId: currentSession.scheduleId,
             scheduleName: currentSession.scheduleName,
+            scheduleCategory: currentSession.scheduleCategory,
+            weeklyHours: currentSession.weeklyHours,
+            scheduleDayOverrides: currentSession.scheduleDayOverrides,
             workingDays: currentSession.workingDays,
             morningStart: currentSession.morningStart,
             morningEnd: currentSession.morningEnd,
@@ -1355,6 +1375,7 @@ class OfflineSyncService {
       final destPath = '${dir.path}/watillo_profile_$cleanId.jpg';
       await src.copy(destPath);
       await setMetaValue('local_profile_photo_$cleanId', destPath);
+      localProfilePhotoNotifier.value = destPath;
       return destPath;
     } catch (e) {
       print("Erreur saveLocalProfilePhoto: $e");
@@ -1367,11 +1388,17 @@ class OfflineSyncService {
       final cleanId = employeeId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
       final saved = await getMetaValue('local_profile_photo_$cleanId');
       if (saved != null && saved.isNotEmpty && await File(saved).exists()) {
+        if (localProfilePhotoNotifier.value != saved) {
+          localProfilePhotoNotifier.value = saved;
+        }
         return saved;
       }
       final dir = await getApplicationDocumentsDirectory();
       final fallback = '${dir.path}/watillo_profile_$cleanId.jpg';
       if (await File(fallback).exists()) {
+        if (localProfilePhotoNotifier.value != fallback) {
+          localProfilePhotoNotifier.value = fallback;
+        }
         return fallback;
       }
     } catch (_) {}
@@ -1470,6 +1497,40 @@ class OfflineSyncService {
     } catch (e) {
       print("Avertissement reportFraudSuspicion ($reasonCode): $e");
     }
+
+    // Fallback direct Supabase si l'API Next.js distante retourne 404 ou est injoignable
+    try {
+      final int delta = reasonCode == 'MOCK_GPS_DETECTED'
+          ? 60
+          : (reasonCode == 'MULTI_ACCOUNT_DEVICE_ATTEMPT'
+              ? 50
+              : (reasonCode == 'LATE_CHECKOUT_SUSPICION' || reasonCode == 'FACE_MISMATCH_ASSISTED' ? 35 : 20));
+      final String severity = delta >= 50 ? 'CRITICAL' : 'WARNING';
+      await http.post(
+        Uri.parse("$_supabaseUrl/rest/v1/pointage_audit_logs"),
+        headers: _headers,
+        body: jsonEncode({
+          'org_id': orgId,
+          if (orgCode != null) 'org_code': orgCode,
+          'event_type': 'FRAUD_SUSPICION',
+          'severity': severity,
+          'actor_name': employeeName,
+          'actor_identifier': employeeId,
+          'details': {
+            'employee_id': employeeId,
+            'employee_name': employeeName,
+            'reason_code': reasonCode,
+            'reason_label': reasonCode == 'LATE_CHECKOUT_SUSPICION'
+                ? 'Départ anormalement tardif (> +30 min après fin prévue)'
+                : reasonCode,
+            'score_delta': delta,
+            'tier': severity == 'CRITICAL' ? 'CRITICAL' : 'MODERATE',
+            if (deviceId != null) 'device_id': deviceId,
+            if (details != null) ...details,
+          },
+        }),
+      ).timeout(const Duration(seconds: 6));
+    } catch (_) {}
     return null;
   }
 }

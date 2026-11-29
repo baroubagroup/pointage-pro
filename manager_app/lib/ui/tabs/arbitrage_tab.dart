@@ -69,15 +69,19 @@ class _ArbitrageTabState extends State<ArbitrageTab> {
       ),
     );
     if (confirm != true) return;
-    await _api.reviewJustification(
-      orgId: widget.session.orgId,
-      justifId: justif['id'].toString(),
-      status: status,
-      reviewedBy: '${widget.session.managerName} (Watillo Gérant)',
-      notes: noteCtrl.text,
-    );
-    widget.onToast(status == 'APPROVED' ? '✓ Justification approuvée.' : 'Justification refusée.');
-    await widget.onRefresh();
+    try {
+      await _api.reviewJustification(
+        orgId: widget.session.orgId,
+        justifId: justif['id'].toString(),
+        status: status,
+        reviewedBy: '${widget.session.managerName} (Watillo Gérant)',
+        notes: noteCtrl.text,
+      );
+      widget.onToast(status == 'APPROVED' ? '✓ Justification approuvée.' : 'Justification refusée.');
+      await widget.onRefresh();
+    } catch (e) {
+      widget.onToast(e.toString().replaceAll('Exception: ', ''));
+    }
   }
 
   @override
@@ -187,6 +191,22 @@ class _ArbitrageTabState extends State<ArbitrageTab> {
                   if (text.isNotEmpty) ...[
                     const SizedBox(height: 6),
                     Text(text, style: const TextStyle(color: Color(0xFF334155), fontSize: 12)),
+                  ],
+                  if ((j['review_notes']?.toString() ?? '').trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Text(
+                        'Observation RH : ${j['review_notes']}',
+                        style: const TextStyle(color: Color(0xFF475569), fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    ),
                   ],
                   if (isPending) ...[
                     const SizedBox(height: 10),

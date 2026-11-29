@@ -2921,14 +2921,14 @@ export default function MaquetteGerantPage() {
             </div>
           </div>
 
-          {/* EN-TÊTE FLOTTANT À BORDURES ARRONDIES VISIBLES */}
+          {/* EN-TÊTE FLOTTANT BLEU ROYAL À BORDURES ARRONDIES (HARMONISÉ AVEC NAVBAR BASSE) */}
           <div className="px-3 pt-1 pb-1 bg-[#F8FAFC] shrink-0 z-20">
-            <div className="px-3 py-2 rounded-[24px] border border-slate-200/90 bg-white flex items-center justify-between shadow-sm">
+            <div className="px-3 py-2 rounded-[24px] border-2 border-[#60A5FA]/70 bg-[#1D4ED8] text-white flex items-center justify-between shadow-[0_8px_22px_rgba(29,78,216,0.28)]">
             <div className="flex items-center space-x-2.5">
               <button
                 type="button"
                 onClick={() => setIsSandwichOpen(true)}
-                className="w-9 h-9 rounded-2xl bg-[#1D4ED8] hover:bg-blue-700 text-white flex items-center justify-center transition-all duration-200 ease-out active:scale-90 cursor-pointer border border-blue-500/40 shadow-sm"
+                className="w-9 h-9 rounded-2xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-all duration-200 ease-out active:scale-90 cursor-pointer border border-white/25 shadow-sm"
                 title="Menu complet de direction"
                 aria-label="Menu principal"
               >
@@ -2940,19 +2940,19 @@ export default function MaquetteGerantPage() {
                   <img
                     src={orgLogo}
                     alt={orgName}
-                    className="w-8 h-8 rounded-xl object-cover border border-slate-200 bg-white shadow-xs shrink-0"
+                    className="w-8 h-8 rounded-xl object-cover border border-white/30 bg-white shadow-xs shrink-0"
                   />
                 ) : (
-                  <div className="w-8 h-8 rounded-xl bg-[#1D4ED8] flex items-center justify-center text-white font-black text-xs shadow-sm shadow-blue-500/20 shrink-0">
+                  <div className="w-8 h-8 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center text-white font-black text-xs shrink-0">
                     {orgName.slice(0, 2).toUpperCase()}
                   </div>
                 )}
                 <div>
                   <div className="flex items-center gap-1.5">
-                    <span className="font-extrabold text-xs text-slate-900 leading-tight truncate max-w-[130px]">{orgName}</span>
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                    <span className="font-extrabold text-xs text-white leading-tight truncate max-w-[130px]">{orgName}</span>
+                    <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse"></span>
                   </div>
-                  <span className="text-[10px] font-bold text-blue-600 block">Watillo Gérant • Dirigeant</span>
+                  <span className="text-[10px] font-bold text-blue-100 block">Watillo Gérant • Dirigeant</span>
                 </div>
               </div>
             </div>
@@ -2963,15 +2963,15 @@ export default function MaquetteGerantPage() {
                 onClick={handleRefreshLive}
                 disabled={isRefreshingLive}
                 title="Rafraîchir les données en direct"
-                className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition cursor-pointer border border-slate-200 active:scale-95 disabled:opacity-60"
+                className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition cursor-pointer border border-white/25 active:scale-95 disabled:opacity-60"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingLive ? 'animate-spin text-[#1D4ED8]' : ''}`} />
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingLive ? 'animate-spin text-white' : ''}`} />
               </button>
               <button
                 type="button"
                 onClick={() => setShowBroadcastModal(true)}
                 title="Diffuser une annonce push aux salariés"
-                className="w-8 h-8 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-600 flex items-center justify-center transition cursor-pointer border border-blue-100 active:scale-95"
+                className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition cursor-pointer border border-white/25 active:scale-95"
               >
                 <Send className="w-3.5 h-3.5" />
               </button>
@@ -2979,7 +2979,7 @@ export default function MaquetteGerantPage() {
                 type="button"
                 onClick={() => setActiveTab('justifs')}
                 title="Retards et alertes en attente"
-                className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition relative cursor-pointer border border-slate-200"
+                className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition relative cursor-pointer border border-white/25"
               >
                 <Bell className="w-3.5 h-3.5" />
                 {pendingCount > 0 && (
@@ -3274,8 +3274,8 @@ export default function MaquetteGerantPage() {
                     </span>
                   </div>
 
-                  <div className="relative z-10 flex items-center justify-between gap-3 py-1">
-                    <div className="flex items-center space-x-3">
+                  <div className="relative z-10 space-y-3 py-1">
+                    <div className="flex items-center space-x-3.5">
                       <div className="relative w-16 h-16 flex items-center justify-center shrink-0">
                         <svg className="w-16 h-16 -rotate-90">
                           <circle
@@ -3302,26 +3302,26 @@ export default function MaquetteGerantPage() {
                           <span className="text-sm font-black text-white leading-none">{attendanceRate}%</span>
                         </div>
                       </div>
-                      <div>
-                        <span className="text-xs font-black text-white block">Taux Présence</span>
-                        <span className="text-[11px] text-blue-100/90 font-medium">
-                          {presentCount} sur {totalEmployees} sur site
+                      <div className="min-w-0">
+                        <span className="text-sm font-black text-white block">Taux de Présence</span>
+                        <span className="text-xs text-blue-100/95 font-medium block mt-0.5">
+                          {presentCount} sur {totalEmployees} collaborateurs pointés
                         </span>
                       </div>
                     </div>
 
-                    <div className="flex items-center space-x-1.5">
-                      <div className="bg-white/15 backdrop-blur-md border border-white/20 px-2 py-2 rounded-2xl text-center min-w-[50px]">
-                        <span className="text-base font-black text-white leading-none block">{presentCount}</span>
-                        <span className="text-[9px] text-emerald-200 font-bold block mt-0.5">Présents</span>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="bg-white/15 backdrop-blur-md border border-white/25 px-2.5 py-2.5 rounded-2xl text-center">
+                        <span className="text-lg font-black text-white leading-none block">{presentCount}</span>
+                        <span className="text-[10px] text-emerald-200 font-bold block mt-1">Présents</span>
                       </div>
-                      <div className="bg-white/15 backdrop-blur-md border border-white/20 px-2 py-2 rounded-2xl text-center min-w-[50px]">
-                        <span className="text-base font-black text-amber-200 leading-none block">{lateCount}</span>
-                        <span className="text-[9px] text-amber-100 font-bold block mt-0.5">Retards</span>
+                      <div className="bg-white/15 backdrop-blur-md border border-white/25 px-2.5 py-2.5 rounded-2xl text-center">
+                        <span className="text-lg font-black text-amber-200 leading-none block">{lateCount}</span>
+                        <span className="text-[10px] text-amber-100 font-bold block mt-1">Retards</span>
                       </div>
-                      <div className="bg-white/15 backdrop-blur-md border border-white/20 px-2 py-2 rounded-2xl text-center min-w-[50px]">
-                        <span className="text-base font-black text-rose-200 leading-none block">{alertCount}</span>
-                        <span className="text-[9px] text-rose-100 font-bold block mt-0.5">Alertes</span>
+                      <div className="bg-white/15 backdrop-blur-md border border-white/25 px-2.5 py-2.5 rounded-2xl text-center">
+                        <span className="text-lg font-black text-rose-200 leading-none block">{alertCount}</span>
+                        <span className="text-[10px] text-rose-100 font-bold block mt-1">Alertes</span>
                       </div>
                     </div>
                   </div>

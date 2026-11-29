@@ -363,6 +363,17 @@ class _PersonnelTabState extends State<PersonnelTab> {
     );
   }
 
+  int? _guessColumnIndex(List<String> headers, List<String> keywords, {Set<int> exclude = const {}}) {
+    for (int i = 0; i < headers.length; i++) {
+      if (exclude.contains(i)) continue;
+      final h = headers[i].toLowerCase().trim();
+      for (final kw in keywords) {
+        if (h == kw || h.contains(kw)) return i;
+      }
+    }
+    return null;
+  }
+
   Future<void> _openImportExcelModal() async {
     try {
       final picked = await FilePicker.pickFile(
@@ -372,60 +383,249 @@ class _PersonnelTabState extends State<PersonnelTab> {
       if (picked == null || picked.path == null) return;
       final file = File(picked.path!);
       final ext = (picked.extension ?? '').toLowerCase();
-      final parsedRows = <Map<String, dynamic>>[];
+      final List<List<String>> allRows = [];
 
       if (ext == 'csv') {
         final lines = const LineSplitter().convert(await file.readAsString());
-        for (int i = 1; i < lines.length; i++) {
-          final sep = lines[i].contains(';') ? ';' : ',';
-          final cols = lines[i].split(sep).map((c) => c.trim()).toList();
-          if (cols.length >= 2 && cols[0].isNotEmpty && cols[1].isNotEmpty) {
-            parsedRows.add({
-              'full_name': cols[0],
-              'matricule': cols[1],
-              'phone': cols.length > 2 ? cols[2] : '',
-              'role': cols.length > 3 && cols[3].isNotEmpty ? cols[3] : 'Collaborateur',
-            });
-          }
+        for (final line in lines) {
+          if (line.trim().isEmpty) continue;
+          final sep = line.contains(';') ? ';' : (line.contains('\t') ? '\t' : ',');
+          allRows.add(line.split(sep).map((c) => c.trim().replaceAll('"', '')).toList());
         }
       } else {
         final bytes = await file.readAsBytes();
         final workbook = xls.Excel.decodeBytes(bytes);
         if (workbook.tables.isNotEmpty) {
           final sheet = workbook.tables[workbook.tables.keys.first]!;
-          for (int r = 1; r < sheet.maxRows; r++) {
-            final row = sheet.rows[r];
-            final name = row.isNotEmpty ? (row[0]?.value?.toString() ?? '').trim() : '';
-            final mat = row.length > 1 ? (row[1]?.value?.toString() ?? '').trim() : '';
-            if (name.isNotEmpty && mat.isNotEmpty) {
-              parsedRows.add({
-                'full_name': name,
-                'matricule': mat,
-                'phone': row.length > 2 ? (row[2]?.value?.toString() ?? '').trim() : '',
-                'role': row.length > 3 && (row[3]?.value?.toString() ?? '').trim().isNotEmpty
-                    ? row[3]!.value.toString().trim()
-                    : 'Collaborateur',
-              });
+          for (int r = 0; r < sheet.maxRows; r++) {
+            final vals = sheet.rows[r].map((c) => (c?.value?.toString() ?? '').trim()).toList();
+            if (vals.any((v) => v.isNotEmpty)) {
+              allRows.add(vals);
             }
           }
         }
       }
 
-      if (parsedRows.isEmpty) {
-        widget.onToast('Aucune ligne valide trouvée (Colonnes attendues : Nom, Matricule, Téléphone, Rôle).');
+      if (allRows.length < 2) {
+        widget.onToast('Fichier vide ou ne contenant qu\'une ligne d\'en-tête.');
         return;
       }
 
-      final count = await _api.bulkImportEmployees(
-        orgId: widget.session.orgId,
-        rows: parsedRows,
-        establishmentId: widget.sites.isNotEmpty ? widget.sites.first['id'].toString() : null,
-        scheduleId: widget.schedules.isNotEmpty ? widget.schedules.first['id'].toString() : null,
+      int maxCols = 0;
+      for (final r in allRows) {
+        if (r.length > maxCols) maxCols = r.length;
+      }
+      if (maxCols == 0) {
+        widget.onToast('Aucune colonne exploitable détectée.');
+        return;
+      }
+
+      final rawHeaders = allRows.first;
+      final headers = List<String>.generate(
+        maxCols,
+        (i) => (i < rawHeaders.length && rawHeaders[i].trim().isNotEmpty)
+            ? rawHeaders[i].trim()
+            : 'Colonne ${i + 1}',
       );
-      widget.onToast('✓ $count collaborateur(s) importé(s) avec succès !');
-      await widget.onRefresh();
+      final dataRows = allRows.skip(1).map((r) {
+        return List<String>.generate(maxCols, (i) => i < r.length ? r[i] : '');
+      }).where((r) => r.any((cell) => cell.isNotEmpty)).toList();
+
+      if (dataRows.isEmpty) {
+        widget.onToast('Aucune donnée collaborateur trouvée sous l\'en-tête.');
+        return;
+      }
+
+      // Auto-détection intelligente des colonnes
+      int? colNom = _guessColumnIndex(headers, ['nom complet', 'full_name', 'nom & prénom', 'nom et prénom', 'employé', 'collaborateur', 'nom']);
+      int? colPrenom = _guessColumnIndex(headers, ['prénom', 'prenom', 'first_name', 'firstname'], exclude: {?colNom});
+      if (colNom != null && headers[colNom].toLowerCase().contains('complet')) {
+        colPrenom = null;
+      }
+      int? colMat = _guessColumnIndex(headers, ['matricule', 'mat', 'code', 'identifiant', 'id'], exclude: {?colNom, ?colPrenom});
+      int? colPhone = _guessColumnIndex(headers, ['tél', 'tel', 'phone', 'mobile', 'whatsapp', 'contact', 'numéro', 'numero'], exclude: {?colNom, ?colPrenom, ?colMat});
+      int? colRole = _guessColumnIndex(headers, ['rôle', 'role', 'poste', 'fonction', 'service', 'département'], exclude: {?colNom, ?colPrenom, ?colMat, ?colPhone});
+
+      String? selectedSiteId = widget.sites.isNotEmpty ? widget.sites.first['id'].toString() : null;
+      String? selectedSchedId = widget.schedules.isNotEmpty ? widget.schedules.first['id'].toString() : null;
+      bool importing = false;
+
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setSheet) {
+            List<Map<String, dynamic>> buildMappedRows() {
+              final out = <Map<String, dynamic>>[];
+              for (int idx = 0; idx < dataRows.length; idx++) {
+                final r = dataRows[idx];
+                final nom = (colNom != null && colNom! < r.length) ? r[colNom!].trim() : '';
+                final prenom = (colPrenom != null && colPrenom! < r.length) ? r[colPrenom!].trim() : '';
+                final fullName = [nom, prenom].where((s) => s.isNotEmpty).join(' ').trim();
+                if (fullName.isEmpty) continue;
+                final mat = (colMat != null && colMat! < r.length && r[colMat!].trim().isNotEmpty)
+                    ? r[colMat!].trim()
+                    : 'MAT-${DateTime.now().year}-${101 + widget.employees.length + idx}';
+                final phone = (colPhone != null && colPhone! < r.length) ? r[colPhone!].trim() : '';
+                final role = (colRole != null && colRole! < r.length && r[colRole!].trim().isNotEmpty)
+                    ? r[colRole!].trim()
+                    : 'Collaborateur';
+                out.add({'full_name': fullName, 'matricule': mat, 'phone': phone, 'role': role});
+              }
+              return out;
+            }
+
+            final mapped = buildMappedRows();
+            final preview = mapped.take(3).toList();
+
+            Widget colSelector(String label, int? value, ValueChanged<int?> onChanged, {bool required = false}) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: DropdownButtonFormField<int?>(
+                  initialValue: value,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: required ? '$label *' : '$label (optionnel)',
+                    filled: true,
+                    fillColor: const Color(0xFFF8FAFC),
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                  ),
+                  items: [
+                    if (!required) const DropdownMenuItem<int?>(value: null, child: Text('— Ignorer / Auto —')),
+                    ...List.generate(
+                      headers.length,
+                      (i) => DropdownMenuItem<int?>(
+                        value: i,
+                        child: Text(
+                          '${headers[i]} (ex: ${dataRows.first[i].isEmpty ? "vide" : dataRows.first[i]})',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ),
+                  ],
+                  onChanged: onChanged,
+                ),
+              );
+            }
+
+            return Padding(
+              padding: EdgeInsets.fromLTRB(18, 16, 18, MediaQuery.of(ctx).viewInsets.bottom + 24),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Mappage Intelligent Excel / CSV', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+                              Text(
+                                '${picked.name} • ${headers.length} colonnes, ${dataRows.length} lignes',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Color(0xFF64748B), fontSize: 11),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded, color: Color(0xFF1D4ED8))),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    colSelector('Nom / Nom complet', colNom, (v) => setSheet(() => colNom = v), required: true),
+                    colSelector('Prénom (si colonne séparée)', colPrenom, (v) => setSheet(() => colPrenom = v)),
+                    colSelector('Matricule', colMat, (v) => setSheet(() => colMat = v)),
+                    colSelector('Téléphone / WhatsApp', colPhone, (v) => setSheet(() => colPhone = v)),
+                    colSelector('Rôle / Poste', colRole, (v) => setSheet(() => colRole = v)),
+                    if (widget.sites.isNotEmpty) ...[
+                      DropdownButtonFormField<String>(
+                        initialValue: selectedSiteId,
+                        decoration: const InputDecoration(labelText: 'Site d\'affectation par défaut', filled: true, fillColor: Color(0xFFF8FAFC), isDense: true, border: OutlineInputBorder()),
+                        items: widget.sites.map((s) => DropdownMenuItem(value: s['id'].toString(), child: Text(s['name']?.toString() ?? 'Site'))).toList(),
+                        onChanged: (v) => setSheet(() => selectedSiteId = v),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    if (widget.schedules.isNotEmpty) ...[
+                      DropdownButtonFormField<String>(
+                        initialValue: selectedSchedId,
+                        decoration: const InputDecoration(labelText: 'Couloir horaire par défaut', filled: true, fillColor: Color(0xFFF8FAFC), isDense: true, border: OutlineInputBorder()),
+                        items: widget.schedules.map((s) => DropdownMenuItem(value: s['id'].toString(), child: Text(s['name']?.toString() ?? 'Planning'))).toList(),
+                        onChanged: (v) => setSheet(() => selectedSchedId = v),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFBFDBFE))),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('APERÇU (${mapped.length} PRÊT(S) À IMPORTER)', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF1D4ED8))),
+                          const SizedBox(height: 4),
+                          if (preview.isEmpty)
+                            const Text('Sélectionnez la colonne contenant les noms.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B)))
+                          else
+                            ...preview.map((p) => Text(
+                                  '• ${p['full_name']}  |  ${p['matricule']}  |  ${p['phone'].toString().isEmpty ? 'Sans tél.' : p['phone']}  (${p['role']})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
+                                )),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: ElevatedButton.icon(
+                        onPressed: (importing || mapped.isEmpty)
+                            ? null
+                            : () async {
+                                setSheet(() => importing = true);
+                                try {
+                                  final count = await _api.bulkImportEmployees(
+                                    orgId: widget.session.orgId,
+                                    rows: mapped,
+                                    establishmentId: selectedSiteId,
+                                    scheduleId: selectedSchedId,
+                                  );
+                                  if (ctx.mounted) Navigator.pop(ctx);
+                                  widget.onToast('✓ $count collaborateur(s) importé(s) avec succès !');
+                                  await widget.onRefresh();
+                                } catch (e) {
+                                  setSheet(() => importing = false);
+                                  widget.onToast('Erreur import : $e');
+                                }
+                              },
+                        icon: const Icon(Icons.upload_file_rounded, size: 18),
+                        label: Text(
+                          importing ? 'Importation en cours...' : 'Importer ${mapped.length} collaborateur(s)',
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
     } catch (e) {
-      widget.onToast('Erreur import : $e');
+      widget.onToast('Erreur lecture fichier : $e');
     }
   }
 

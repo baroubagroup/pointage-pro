@@ -110,13 +110,19 @@ export function getOrgFcmTopic(orgId: string): string {
   return `org_${clean}`;
 }
 
+export function getManagerFcmTopic(orgId: string): string {
+  const clean = orgId.trim().replace(/[^a-zA-Z0-9-_.~%]/g, '_');
+  return `watillo_manager_${clean}`;
+}
+
 export async function sendFcmTopicNotification(params: {
   orgId: string;
   title: string;
   body: string;
   data?: Record<string, string>;
+  topicOverride?: string;
 }): Promise<{ sent: boolean; topic: string; messageId?: string; reason?: string }> {
-  const topic = getOrgFcmTopic(params.orgId);
+  const topic = params.topicOverride?.trim() || getOrgFcmTopic(params.orgId);
   const sa = loadServiceAccount();
   if (!sa) {
     return {

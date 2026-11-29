@@ -542,45 +542,47 @@ export default function MaquetteEmployePage() {
         ) : (
           /* ===================== APPLICATION EMPLOYÉ HARMONISÉE ===================== */
           <>
-            {/* HEADER BLEU ROYAL UNIFIÉ (Même signature visuelle que Maquette Gérant) */}
-            <header className="bg-[#1D4ED8] text-white px-4 pt-4 pb-3.5 shrink-0 shadow-md">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {orgLogo ? (
-                    <img
-                      src={orgLogo}
-                      alt={orgName}
-                      className="w-9 h-9 rounded-2xl object-cover bg-white border border-white/30 shrink-0"
-                    />
-                  ) : (
-                    <div className="w-9 h-9 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center font-black text-xs shrink-0">
-                      {initials}
+            {/* HEADER FLOTTANT BLEU ROYAL ARRONDI */}
+            <div className="px-3 pt-2.5 pb-1 bg-[#F8FAFC] shrink-0">
+              <header className="bg-[#1D4ED8] border-2 border-[#60A5FA]/70 text-white px-3.5 py-2.5 rounded-[24px] shadow-[0_8px_20px_rgba(29,78,216,0.22)]">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {orgLogo ? (
+                      <img
+                        src={orgLogo}
+                        alt={orgName}
+                        className="w-9 h-9 rounded-2xl object-cover bg-white border border-white/30 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center font-black text-xs shrink-0">
+                        {initials}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-extrabold text-xs truncate">{currentEmp.full_name}</span>
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                      </div>
+                      <span className="text-[10px] text-blue-100 block truncate">
+                        {orgName} • {currentEmp.employee_matricule || 'Agent'}
+                      </span>
                     </div>
-                  )}
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-extrabold text-xs truncate">{currentEmp.full_name}</span>
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-                    </div>
-                    <span className="text-[10px] text-blue-100 block truncate">
-                      {orgName} • {currentEmp.employee_matricule || 'Agent'}
-                    </span>
                   </div>
-                </div>
 
-                <button
-                  type="button"
-                  onClick={() => setShowAnnouncementsModal(true)}
-                  className="relative w-9 h-9 rounded-2xl bg-white/15 hover:bg-white/25 border border-white/20 flex items-center justify-center transition cursor-pointer shrink-0"
-                  title="Annonces de la Direction"
-                >
-                  <Bell className="w-4 h-4 text-white" />
-                  {latestBroadcast && (
-                    <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border-2 border-[#1D4ED8]" />
-                  )}
-                </button>
-              </div>
-            </header>
+                  <button
+                    type="button"
+                    onClick={() => setShowAnnouncementsModal(true)}
+                    className="relative w-9 h-9 rounded-2xl bg-white/15 hover:bg-white/25 border border-white/20 flex items-center justify-center transition cursor-pointer shrink-0"
+                    title="Annonces de la Direction"
+                  >
+                    <Bell className="w-4 h-4 text-white" />
+                    {latestBroadcast && (
+                      <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border-2 border-[#1D4ED8]" />
+                    )}
+                  </button>
+                </div>
+              </header>
+            </div>
 
             {/* CORPS PRINCIPAL */}
             <div className="flex-1 overflow-y-auto px-3.5 py-3.5 space-y-3 pb-24">

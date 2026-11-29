@@ -339,9 +339,9 @@ class _ProfileTabState extends State<ProfileTab> {
 
             const SizedBox(height: 16),
 
-            // Carte Horaires & Planning Personnalisé
+            // Carte Horaires & Planning Personnalisé (Adaptatif)
             _buildBentoSectionCard(
-              title: "Planning & Horaires Fractionnés",
+              title: "Planning & Horaires",
               icon: Icons.schedule_rounded,
               iconColor: const Color(0xFFF59E0B),
               children: [
@@ -350,13 +350,35 @@ class _ProfileTabState extends State<ProfileTab> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        _currentSession.scheduleName,
-                        style: const TextStyle(
-                          color: Color(0xFF0F172A),
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13.5,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _currentSession.scheduleName,
+                              style: const TextStyle(
+                                color: Color(0xFF0F172A),
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0xFFBFDBFE)),
+                            ),
+                            child: Text(
+                              '${_currentSession.scheduleCategory} • ${_currentSession.weeklyHours.toStringAsFixed(0)}h/sem',
+                              style: const TextStyle(
+                                color: Color(0xFF1D4ED8),
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 8),
                       // Jours d'activité
@@ -377,24 +399,97 @@ class _ProfileTabState extends State<ProfileTab> {
                   ),
                 ),
                 const Divider(height: 16, indent: 16, endIndent: 16),
-                _buildDetailRow(
-                  icon: Icons.wb_sunny_rounded,
-                  label: "Créneau Matin",
-                  value: "${_currentSession.morningStart} → ${_currentSession.morningEnd}",
-                  accentColor: const Color(0xFFF59E0B),
-                ),
-                _buildDetailRow(
-                  icon: Icons.coffee_rounded,
-                  label: "Pause Déjeuner",
-                  value: "${_currentSession.lunchStart} → ${_currentSession.lunchEnd}",
-                  accentColor: const Color(0xFF3B82F6),
-                ),
-                _buildDetailRow(
-                  icon: Icons.nights_stay_rounded,
-                  label: "Créneau Après-midi",
-                  value: "${_currentSession.afternoonStart} → ${_currentSession.afternoonEnd}",
-                  accentColor: const Color(0xFF6366F1),
-                ),
+                ...(() {
+                  final eff = _currentSession.effectiveScheduleForDate(DateTime.now());
+                  if (eff.isArrivalOnly) {
+                    return [
+                      _buildDetailRow(
+                        icon: Icons.login_rounded,
+                        label: "Arrivée attendue",
+                        value: eff.morningStart,
+                        accentColor: const Color(0xFF10B981),
+                      ),
+                    ];
+                  }
+                  if (eff.isDepartureOnly) {
+                    return [
+                      _buildDetailRow(
+                        icon: Icons.logout_rounded,
+                        label: "Départ attendu",
+                        value: eff.afternoonEnd,
+                        accentColor: const Color(0xFF6366F1),
+                      ),
+                    ];
+                  }
+                  if (!eff.hasBreak) {
+                    return [
+                      _buildDetailRow(
+                        icon: Icons.work_history_rounded,
+                        label: "Journée continue",
+                        value: "${eff.morningStart} → ${eff.afternoonEnd} (Sans pause)",
+                        accentColor: const Color(0xFF1D4ED8),
+                      ),
+                    ];
+                  }
+                  return [
+                    _buildDetailRow(
+                      icon: Icons.wb_sunny_rounded,
+                      label: "Créneau Matin",
+                      value: "${eff.morningStart} → ${eff.lunchStart}",
+                      accentColor: const Color(0xFFF59E0B),
+                    ),
+                    _buildDetailRow(
+                      icon: Icons.coffee_rounded,
+                      label: "Pause Déjeuner",
+                      value: "${eff.lunchStart} → ${eff.lunchEnd}",
+                      accentColor: const Color(0xFF3B82F6),
+                    ),
+                    _buildDetailRow(
+                      icon: Icons.nights_stay_rounded,
+                      label: "Créneau Après-midi",
+                      value: "${eff.lunchEnd} → ${eff.afternoonEnd}",
+                      accentColor: const Color(0xFF6366F1),
+                    ),
+                  ];
+                })(),
+                if (_currentSession.scheduleDayOverrides.isNotEmpty) ...[
+                  const Divider(height: 14, indent: 16, endIndent: 16),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          "Jours Spéciaux",
+                          style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: _currentSession.scheduleDayOverrides.entries.map((entry) {
+                            const dayNames = {'1': 'Lun', '2': 'Mar', '3': 'Mer', '4': 'Jeu', '5': 'Ven', '6': 'Sam', '7': 'Dim'};
+                            final dName = dayNames[entry.key.toString()] ?? 'Jour ${entry.key}';
+                            final ov = entry.value is Map ? Map<String, dynamic>.from(entry.value) : <String, dynamic>{};
+                            final label = "$dName : ${ov['morning_start'] ?? _currentSession.morningStart}→${ov['afternoon_end'] ?? _currentSession.afternoonEnd}";
+                            return Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFFBEB),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: const Color(0xFFFDE68A)),
+                              ),
+                              child: Text(
+                                label,
+                                style: const TextStyle(color: Color(0xFF92400E), fontSize: 10.5, fontWeight: FontWeight.w700),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 _buildDetailRow(
                   icon: Icons.timelapse_rounded,
                   label: "Tolérance Retard",

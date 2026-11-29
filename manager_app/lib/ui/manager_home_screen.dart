@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/manager_api_service.dart';
+import '../services/manager_reminder_service.dart';
 import 'manager_login_screen.dart';
 import 'manager_qr_pdf_helper.dart';
 import 'releves_rh_drawer.dart';
@@ -94,6 +95,17 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
         _loading = false;
         _refreshing = false;
       });
+      ManagerReminderService().checkLiveUpdates(
+        justifications: _justifications,
+        auditLogs: _auditLogs,
+      );
+      if (!silent) {
+        ManagerReminderService().scheduleDailyMorningSummary(
+          schedules: _schedules,
+          employees: _employees,
+          logs: _logs,
+        );
+      }
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -398,6 +410,66 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
     );
   }
 
+  (String, String) _humanizeAuditLog(Map<String, dynamic> a) {
+    final evt = a['event_type']?.toString() ?? '';
+    final details = a['details'] is Map ? Map<String, dynamic>.from(a['details']) : <String, dynamic>{};
+    final actor = a['actor_name']?.toString().trim().isNotEmpty == true
+        ? a['actor_name'].toString().trim()
+        : (details['reviewed_by']?.toString() ?? 'Gérance');
+    final targetName = details['full_name']?.toString() ??
+        details['employee_name']?.toString() ??
+        details['name']?.toString() ??
+        '';
+
+    switch (evt) {
+      case 'SECURITY_MATRIX_UPDATED':
+        return ('Règles de sécurité mises à jour', '$actor a ajusté les contrôles anti-triche de l\'organisation.');
+      case 'SITE_CREATED':
+        return ('Nouveau site créé', '$actor a créé le site « $targetName » (rayon ${details['radius_meters'] ?? '?'}m).');
+      case 'SITE_UPDATED':
+        return ('Site recalibré', '$actor a mis à jour le site « $targetName » (rayon ${details['radius_meters'] ?? '?'}m).');
+      case 'SITE_ARCHIVED':
+        return ('Site archivé', '$actor a archivé le site « $targetName ».');
+      case 'EMPLOYEE_CREATED':
+        return ('Collaborateur ajouté', '$actor a inscrit $targetName dans l\'équipe.');
+      case 'EMPLOYEE_UPDATED':
+        return ('Fiche collaborateur modifiée', '$actor a mis à jour le profil de $targetName.');
+      case 'EMPLOYEE_ARCHIVED':
+        return ('Collaborateur archivé', '$actor a archivé le profil de $targetName.');
+      case 'DEVICE_UNBOUND':
+        return ('Téléphone dissocié', '$actor a délié l\'appareil de $targetName.');
+      case 'FACE_QUOTA_RESET':
+        return ('Quota Face ID débloqué', '$actor a réinitialisé les essais faciaux de $targetName.');
+      case 'REVERSE_QR_BOUND':
+        return ('Enrôlement par scan caméra', '$actor a lié un smartphone par QR code inversé.');
+      case 'SCHEDULE_CREATED':
+        return ('Couloir horaire créé', '$actor a créé le planning « $targetName » (${details['category'] ?? 'Standard'}).');
+      case 'SCHEDULE_UPDATED':
+        return ('Couloir horaire modifié', '$actor a modifié le planning « $targetName ».');
+      case 'SCHEDULE_ARCHIVED':
+        return ('Couloir horaire archivé', '$actor a supprimé le planning « $targetName ».');
+      case 'SCHEDULE_OVERRIDES_SAVED':
+        return ('Jours spéciaux enregistrés', '$actor a mis à jour les exceptions par jour de la semaine.');
+      case 'JUSTIFICATION_APPROVED':
+        return ('Justificatif accepté', '$actor a validé et excusé une demande de retard/absence.');
+      case 'JUSTIFICATION_REJECTED':
+        return ('Justificatif refusé', '$actor a refusé une demande de justificatif.');
+      case 'BROADCAST_SENT':
+        return ('Annonce diffusée à l\'équipe', '$actor a envoyé une alerte push à tous les collaborateurs.');
+      case 'ORG_CANONICAL_CODE_GENERATED':
+        return ('Code entreprise régénéré', '$actor a généré un nouveau code d\'enrôlement canonique.');
+      case 'ADMISSION_POLICY_UPDATED':
+        return ('Politique d\'admission modifiée', '$actor a activé le mode ${details['policy'] ?? 'Standard'}.');
+      case 'FRAUD_SUSPICION':
+        return (
+          'Alerte anti-fraude : ${targetName.isNotEmpty ? targetName : 'Agent'}',
+          details['reason_label']?.toString() ?? details['reason_code']?.toString() ?? 'Anomalie de pointage signalée.',
+        );
+      default:
+        return (evt.replaceAll('_', ' '), '$actor — Action enregistrée');
+    }
+  }
+
   Future<void> _openAuditDrawer() async {
     await showModalBottomSheet(
       context: context,
@@ -416,7 +488,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Journal d\'Audit Inviolable SHA-256', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900)),
+                const Text('Journal d\'Audit de l\'Activité', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
                 IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded, color: Color(0xFF1D4ED8))),
               ],
             ),
@@ -425,26 +497,39 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
             else
               ..._auditLogs.map((a) {
                 final sev = a['severity']?.toString() ?? 'INFO';
-                final hash = (a['entry_hash']?.toString() ?? '').padRight(14).substring(0, 14);
+                final rawHash = a['entry_hash']?.toString() ?? '';
+                final hashShort = rawHash.length >= 10 ? rawHash.substring(0, 10) : rawHash;
                 final dt = DateTime.tryParse(a['created_at']?.toString() ?? '')?.toLocal();
+                final (title, summary) = _humanizeAuditLog(a);
+                final sevColor = sev == 'CRITICAL'
+                    ? const Color(0xFFE11D48)
+                    : (sev == 'WARNING' ? const Color(0xFFD97706) : const Color(0xFF059669));
+                final sevLabel = sev == 'CRITICAL' ? 'Critique' : (sev == 'WARNING' ? 'Attention' : 'Info');
+
                 return Container(
                   margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(11),
-                  decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Expanded(child: Text(a['event_type']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12))),
-                          Text(sev, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: sev == 'CRITICAL' ? const Color(0xFFE11D48) : const Color(0xFF1D4ED8))),
+                          Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: Color(0xFF0F172A)))),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(color: sevColor.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
+                            child: Text(sevLabel, style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: sevColor)),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 3),
+                      Text(summary, style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155), fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 4),
                       Text(
-                        '${dt != null ? DateFormat('dd/MM HH:mm').format(dt) : ''} • SHA256:$hash...',
-                        style: const TextStyle(fontFamily: 'monospace', fontSize: 10, color: Color(0xFF64748B)),
+                        '${dt != null ? DateFormat('dd/MM/yyyy à HH:mm').format(dt) : ''}${hashShort.isNotEmpty ? ' • Empreinte $hashShort…' : ''}',
+                        style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8), fontWeight: FontWeight.w600),
                       ),
                     ],
                   ),
@@ -473,6 +558,8 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
   Future<void> _openFlashKitModal() async {
     bool showRegenConfirm = false;
     bool regenerating = false;
+    String selectedPolicy = _secConfig['admission_policy']?.toString() ?? 'STRICT';
+    bool savingPolicy = false;
 
     await showModalBottomSheet(
       context: context,
@@ -611,7 +698,90 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(flashUrl, textAlign: TextAlign.center, style: const TextStyle(fontFamily: 'monospace', fontSize: 10, color: Color(0xFF64748B))),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('POLITIQUE D\'ADMISSION PAR CODE', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+                            if (savingPolicy)
+                              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        ...[
+                          ('STRICT', 'Mode Strict (Entreprise)', 'Matricule officiel ou QR personnel exigé.'),
+                          ('MODERATE', 'Approbation Manuelle', 'Nouvelle recrue en attente de votre validation.'),
+                          ('OPEN', 'Mode Ouvert (Événement / Salon)', 'Admission instantanée libre avec le code.'),
+                        ].map((opt) {
+                          final active = selectedPolicy == opt.$1;
+                          return GestureDetector(
+                            onTap: savingPolicy
+                                ? null
+                                : () async {
+                                    setSheet(() {
+                                      selectedPolicy = opt.$1;
+                                      savingPolicy = true;
+                                    });
+                                    await _api.updateSecurityConfig(
+                                      orgId: _session.orgId,
+                                      securityConfig: {
+                                        ..._secConfig,
+                                        'admission_policy': opt.$1,
+                                      },
+                                      auditEvent: 'ADMISSION_POLICY_UPDATED',
+                                    );
+                                    setSheet(() => savingPolicy = false);
+                                    _toast('✓ Admission définie sur : ${opt.$2}');
+                                    await _loadData(silent: true);
+                                  },
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 6),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: active ? const Color(0xFFEFF6FF) : Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: active ? const Color(0xFF1D4ED8) : const Color(0xFFE2E8F0),
+                                  width: active ? 1.6 : 1.0,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    active ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+                                    color: active ? const Color(0xFF1D4ED8) : const Color(0xFF94A3B8),
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(opt.$2, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: active ? const Color(0xFF1D4ED8) : const Color(0xFF0F172A))),
+                                        Text(opt.$3, style: const TextStyle(fontSize: 10, color: Color(0xFF64748B))),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   Row(
                     children: [
                       Expanded(
@@ -692,7 +862,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
         children: [
           Column(
             children: [
-              // EN-TÊTE FLOTTANT BLANC À BORDURES ARRONDIES VISIBLES (1-to-1 /maquette-gerant)
+              // EN-TÊTE FLOTTANT BLEU ROYAL À BORDURES ARRONDIES VISIBLES (HARMONISÉ AVEC NAVBAR BASSE)
               SafeArea(
                 bottom: false,
                 child: Padding(
@@ -700,11 +870,11 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: const Color(0xFF1D4ED8),
                       borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      border: Border.all(color: const Color(0xFF60A5FA).withValues(alpha: 0.7), width: 1.8),
                       boxShadow: [
-                        BoxShadow(color: const Color(0xFF0F172A).withValues(alpha: 0.05), blurRadius: 12, offset: const Offset(0, 4)),
+                        BoxShadow(color: const Color(0xFF1D4ED8).withValues(alpha: 0.30), blurRadius: 20, offset: const Offset(0, 8)),
                       ],
                     ),
                     child: Row(
@@ -715,7 +885,11 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                           child: Container(
                             width: 36,
                             height: 36,
-                            decoration: BoxDecoration(color: const Color(0xFF1D4ED8), borderRadius: BorderRadius.circular(14)),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
+                            ),
                             child: const Icon(Icons.menu_rounded, color: Colors.white, size: 18),
                           ),
                         ),
@@ -733,33 +907,33 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                                       _session.orgName,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w900, fontSize: 12.5),
+                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12.5),
                                     ),
                                   ),
                                   const SizedBox(width: 5),
-                                  Container(width: 7, height: 7, decoration: const BoxDecoration(color: Color(0xFF10B981), shape: BoxShape.circle)),
+                                  Container(width: 7, height: 7, decoration: const BoxDecoration(color: Color(0xFF34D399), shape: BoxShape.circle)),
                                 ],
                               ),
-                              const Text('Watillo Gérant • Dirigeant', style: TextStyle(color: Color(0xFF2563EB), fontSize: 10, fontWeight: FontWeight.w800)),
+                              const Text('Watillo Gérant • Dirigeant', style: TextStyle(color: Color(0xFFDBEAFE), fontSize: 10, fontWeight: FontWeight.w800)),
                             ],
                           ),
                         ),
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           onPressed: _refreshing ? null : () => _loadData(),
-                          icon: Icon(Icons.refresh_rounded, color: _refreshing ? const Color(0xFF1D4ED8) : const Color(0xFF475569), size: 20),
+                          icon: Icon(Icons.refresh_rounded, color: _refreshing ? const Color(0xFF93C5FD) : Colors.white, size: 20),
                         ),
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           onPressed: _openBroadcastModal,
-                          icon: const Icon(Icons.send_rounded, color: Color(0xFF1D4ED8), size: 19),
+                          icon: const Icon(Icons.send_rounded, color: Colors.white, size: 19),
                         ),
                         Stack(
                           children: [
                             IconButton(
                               visualDensity: VisualDensity.compact,
                               onPressed: () => setState(() => _activeTab = 'justifs'),
-                              icon: const Icon(Icons.notifications_outlined, color: Color(0xFF475569), size: 20),
+                              icon: const Icon(Icons.notifications_outlined, color: Colors.white, size: 20),
                             ),
                             if (pendingCount > 0)
                               Positioned(
