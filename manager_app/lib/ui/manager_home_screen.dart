@@ -414,7 +414,11 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                                   targetSummary: targetSummary,
                                 );
                                 if (ctx.mounted) Navigator.pop(ctx);
-                                _toast(res['fcm_sent'] == true ? '✓ Alerte Push FCM envoyée ($targetSummary) !' : '✓ Annonce diffusée sur le Cloud ($targetSummary) !');
+                                _toast(
+                                  res['fcm_sent'] == true
+                                      ? '✓ Alerte Push FCM envoyée ($targetSummary) !'
+                                      : '✓ Annonce enregistrée ($targetSummary). Remarque : le relais Push FCM Vercel (/api/broadcast) est inactif — les téléphones fermés ne recevront la notification qu\'après déploiement du backend Vercel.',
+                                );
                                 await _loadData(silent: true);
                               } catch (e) {
                                 setSheet(() => sending = false);

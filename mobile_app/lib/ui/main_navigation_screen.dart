@@ -110,7 +110,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     await _presentBroadcastAlert(broadcast);
   }
 
-  Future<void> _presentBroadcastAlert(Map<String, dynamic> broadcast) async {
+  Future<void> _presentBroadcastAlert(Map<String, dynamic> broadcast, {bool forceShow = false}) async {
     if (!mounted || _isShowingBroadcastDialog) return;
 
     final broadcastId = broadcast['id']?.toString() ?? '';
@@ -120,7 +120,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
     if (message.isEmpty) return;
 
-    if (broadcastId.isNotEmpty) {
+    if (!forceShow && broadcastId.isNotEmpty) {
       final seenId = await OfflineSyncService().getMetaValue('last_seen_broadcast_id');
       if (!mounted || seenId == broadcastId) return;
     }
@@ -165,29 +165,37 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-              ),
-              child: Text(
-                message,
-                style: const TextStyle(fontSize: 14, height: 1.4, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
-              ),
+        content: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.55,
+          ),
+          child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Text(
+                    message,
+                    style: const TextStyle(fontSize: 14, height: 1.45, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'De : $sender${formattedTime.isNotEmpty ? ' • $formattedTime' : ''}',
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
-            Text(
-              'De : $sender${formattedTime.isNotEmpty ? ' • $formattedTime' : ''}',
-              style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
-            ),
-          ],
+          ),
         ),
         actions: [
           SizedBox(
@@ -232,46 +240,50 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               right: 16,
               child: Material(
                 color: Colors.transparent,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1D4ED8),
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF1D4ED8).withOpacity(0.28),
-                        blurRadius: 14,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.campaign_rounded, color: Colors.white, size: 20),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          _activeBroadcastBanner!['message']?.toString() ?? '',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                child: InkWell(
+                  onTap: () => _presentBroadcastAlert(_activeBroadcastBanner!, forceShow: true),
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1D4ED8),
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFF1D4ED8).withValues(alpha: 0.28),
+                          blurRadius: 14,
+                          offset: const Offset(0, 6),
                         ),
-                      ),
-                      IconButton(
-                        onPressed: () async {
-                          final bid = _activeBroadcastBanner?['id']?.toString() ?? '';
-                          if (bid.isNotEmpty) {
-                            await OfflineSyncService().markBroadcastSeen(bid);
-                          }
-                          if (mounted) {
-                            setState(() => _activeBroadcastBanner = null);
-                          }
-                        },
-                        icon: const Icon(Icons.close_rounded, color: Colors.white, size: 18),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
-                      ),
-                    ],
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.campaign_rounded, color: Colors.white, size: 20),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _activeBroadcastBanner!['message']?.toString() ?? '',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () async {
+                            final bid = _activeBroadcastBanner?['id']?.toString() ?? '';
+                            if (bid.isNotEmpty) {
+                              await OfflineSyncService().markBroadcastSeen(bid);
+                            }
+                            if (mounted) {
+                              setState(() => _activeBroadcastBanner = null);
+                            }
+                          },
+                          icon: const Icon(Icons.close_rounded, color: Colors.white, size: 18),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

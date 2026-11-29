@@ -1,11 +1,30 @@
 {
-  "schema_version": 1,
-  "updated_at": "2026-11-28T16:10:00Z",
+  "version": 2,
+  "updated_at": "2026-11-29T15:15:00Z",
   "supabase_url": "https://ylrnxuphtaoazlhlmnsd.supabase.co",
   "supabase_anon_key": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlscm54dXBodGFvYXpsaGxtbnNkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYzMDc3NDgsImV4cCI6MjEwMTg4Mzc0OH0._F9Kr-vgD_nahWhVfYJDhP8xRhDw_HyukIHWw5yOC8g",
+  "api_base_url": "https://pointage-pro.vercel.app",
   "backup_supabase_url": "",
   "backup_supabase_anon_key": "",
-  "api_base_url": "https://pointage-pro.vercel.app",
   "min_app_version": "1.0.0",
-  "apk_download_url": "https://pointage-pro.vercel.app/apk"
+  "apk_download_url": "https://pointage-pro.vercel.app/apk",
+  "maintenance_mode": false,
+  "maintenance_message": "",
+  "app": {
+    "name": "Watillo (Application Collaborateur)",
+    "package": "com.barouba.pointage_mobile",
+    "currentVersion": "1.1.0",
+    "versionCode": 11,
+    "minSupportedVersion": "1.0.0",
+    "isUpdateRequired": false,
+    "releaseDate": "2026-11-29",
+    "apkDownloadUrl": "https://pointage-pro.vercel.app/api/app/download",
+    "apkDirectUrl": "https://pointage-pro.vercel.app/apk/pointagepro-enterprise-v1.1.0.apk",
+    "changelog": [
+      "Notifications push urgent alerts avec canal Android dédié haute priorité",
+      "Annonces direction longues entièrement défilables (scroll fluide)",
+      "Reconnaissance faciale ML Kit optimisée (luminosité extérieure & assistance collègue)",
+      "Vérification de mise à jour résiliente multi-réseaux"
+    ]
+  }
 }

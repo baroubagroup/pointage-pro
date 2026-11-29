@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:excel/excel.dart' as xls;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +7,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../manager_qr_pdf_helper.dart';
 import '../../services/manager_api_service.dart';
+import '../../services/xlsx_reader_service.dart';
 import 'bulk_assign_sheet.dart';
 
 class PersonnelTab extends StatefulWidget {
@@ -441,32 +441,12 @@ class _PersonnelTabState extends State<PersonnelTab> {
         return;
       }
 
-      final bool isXlsxZip = bytes.length >= 2 && bytes[0] == 0x50 && bytes[1] == 0x4B;
-      final List<List<String>> allRows = [];
-
-      if (ext == 'csv' || ext == 'txt' || (!isXlsxZip && ext != 'xlsx')) {
-        if (ext != 'csv' && ext != 'txt' && ext.isNotEmpty && ext != 'xlsx') {
-          widget.onToast('Format ".$ext" non pris en charge. Choisissez un fichier .xlsx ou .csv.');
-          return;
-        }
-        final content = utf8.decode(bytes, allowMalformed: true);
-        final lines = const LineSplitter().convert(content);
-        for (final line in lines) {
-          if (line.trim().isEmpty) continue;
-          final sep = line.contains(';') ? ';' : (line.contains('\t') ? '\t' : ',');
-          allRows.add(line.split(sep).map((c) => c.trim().replaceAll('"', '')).toList());
-        }
-      } else {
-        final workbook = xls.Excel.decodeBytes(bytes);
-        if (workbook.tables.isNotEmpty) {
-          final sheet = workbook.tables[workbook.tables.keys.first]!;
-          for (int r = 0; r < sheet.maxRows; r++) {
-            final vals = sheet.rows[r].map((c) => (c?.value?.toString() ?? '').trim()).toList();
-            if (vals.any((v) => v.isNotEmpty)) {
-              allRows.add(vals);
-            }
-          }
-        }
+      late final List<List<String>> allRows;
+      try {
+        allRows = XlsxReaderService.readSpreadsheetRows(bytes, ext);
+      } on FormatException catch (fe) {
+        widget.onToast(fe.message);
+        return;
       }
 
       if (allRows.length < 2) {

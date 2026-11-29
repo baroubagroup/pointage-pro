@@ -1924,8 +1924,12 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
                 ),
               ],
             ),
-            content: SizedBox(
-              width: double.maxFinite,
+            content: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.6,
+              ),
+              child: SizedBox(
+                width: double.maxFinite,
               child: snapshot.connectionState == ConnectionState.waiting
                   ? const Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator(color: Color(0xFF2563EB))))
                   : (snapshot.data == null || snapshot.data!.isEmpty)
@@ -2020,6 +2024,7 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
                             );
                           },
                         ),
+              ),
             ),
             actions: [
               TextButton(

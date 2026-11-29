@@ -70,7 +70,7 @@ class FaceRecognitionService {
         enableClassification: true,
         enableContours: false,
         enableTracking: false,
-        minFaceSize: 0.20,
+        minFaceSize: 0.15,
         performanceMode: FaceDetectorMode.accurate,
       ),
     );
@@ -113,7 +113,7 @@ class FaceRecognitionService {
       // Contrôle posture tête
       final yaw = face.headEulerAngleY?.abs() ?? 0.0;
       final roll = face.headEulerAngleZ?.abs() ?? 0.0;
-      if (yaw > 24.0 || roll > 22.0) {
+      if (yaw > 26.0 || roll > 24.0) {
         return FaceVerificationResult(
           isValidFace: false,
           errorMessage: "Tenez la tête droite face à la caméra.",
@@ -122,11 +122,11 @@ class FaceRecognitionService {
         );
       }
 
-      // Contrôle vivacité (yeux ouverts)
+      // Contrôle vivacité (yeux ouverts, tolérant au soleil extérieur)
       final leftOpen = face.leftEyeOpenProbability;
       final rightOpen = face.rightEyeOpenProbability;
-      if ((leftOpen != null && leftOpen < 0.30) ||
-          (rightOpen != null && rightOpen < 0.30)) {
+      if ((leftOpen != null && leftOpen < 0.18) ||
+          (rightOpen != null && rightOpen < 0.18)) {
         return FaceVerificationResult(
           isValidFace: false,
           errorMessage:
@@ -215,7 +215,7 @@ class FaceRecognitionService {
 
           if (targetVals.length == features.length) {
             final score = _computeSimilarityScore(targetVals, features);
-            if (score < 84.0) {
+            if (score < 80.0) {
               return FaceVerificationResult(
                 isValidFace: false,
                 errorMessage:

@@ -44,18 +44,22 @@ class UpdateService {
   factory UpdateService() => _instance;
   UpdateService._internal();
 
-  static const String currentAppVersion = "1.0.0";
-  static const int currentVersionCode = 10;
+  static const String currentAppVersion = "1.1.0";
+  static const int currentVersionCode = 11;
 
-  // URL du serveur Next.js sur le réseau local Wi-Fi SAKO
+  // URL du serveur Next.js + Bootstrap GitHub universel (joignable même hors Wi-Fi local)
   static const String defaultUpdateServerUrl = "http://192.168.11.106:3000/api/app/version";
   static const String fallbackUpdateServerUrl = "http://localhost:3000/api/app/version";
+  static const String githubBootstrapUpdateUrl =
+      "https://raw.githubusercontent.com/baroubagroup/pointage-pro/master/remote_bootstrap.json";
 
   Future<AppUpdateInfo?> fetchUpdateInfo() async {
     final dynamicBase = OfflineSyncService().apiBaseUrl;
     final dynamicUpdateUrl = "$dynamicBase/api/app/version";
+    final ts = DateTime.now().millisecondsSinceEpoch;
     final candidates = <String>{
       dynamicUpdateUrl,
+      "$githubBootstrapUpdateUrl?t=$ts",
       defaultUpdateServerUrl,
       fallbackUpdateServerUrl,
     }.toList();
@@ -63,10 +67,11 @@ class UpdateService {
     for (final url in candidates) {
       try {
         final uri = Uri.parse(url);
-        final response = await http.get(uri).timeout(const Duration(seconds: 4));
+        final response = await http.get(uri).timeout(const Duration(seconds: 5));
         if (response.statusCode == 200) {
           final data = jsonDecode(response.body);
-          if (data['status'] == 'success') {
+          if (data is Map<String, dynamic> &&
+              (data['status'] == 'success' || data['app'] is Map)) {
             return AppUpdateInfo.fromJson(data);
           }
         }

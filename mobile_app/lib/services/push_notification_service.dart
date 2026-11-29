@@ -2,12 +2,51 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'offline_sync_service.dart';
+
+const AndroidNotificationChannel _urgentAlertsChannel = AndroidNotificationChannel(
+  'pointagepro_urgent_alerts',
+  'Annonces & Urgences Direction',
+  description: 'Alertes push prioritaires de la direction et ordres de mission',
+  importance: Importance.max,
+  playSound: true,
+  enableVibration: true,
+);
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   try {
     await Firebase.initializeApp();
+    // Si l'envoi FCM est purement "data-only" (sans bloc notification natif),
+    // on affiche immédiatement la bannière système pour réveiller le téléphone fermé.
+    if (message.notification == null) {
+      final body = message.data['message']?.toString().trim() ?? '';
+      if (body.isNotEmpty) {
+        final plugin = FlutterLocalNotificationsPlugin();
+        const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+        await plugin.initialize(settings: const InitializationSettings(android: androidInit));
+        final androidPlugin = plugin.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+        await androidPlugin?.createNotificationChannel(_urgentAlertsChannel);
+        await plugin.show(
+          id: message.messageId?.hashCode ?? DateTime.now().millisecondsSinceEpoch.remainder(100000),
+          title: '📢 Watillo — Annonce Direction',
+          body: body,
+          notificationDetails: const NotificationDetails(
+            android: AndroidNotificationDetails(
+              'pointagepro_urgent_alerts',
+              'Annonces & Urgences Direction',
+              channelDescription: 'Alertes push prioritaires de la direction et ordres de mission',
+              importance: Importance.max,
+              priority: Priority.max,
+              playSound: true,
+              enableVibration: true,
+            ),
+          ),
+        );
+      }
+    }
   } catch (_) {}
 }
 
@@ -45,6 +84,11 @@ class PushNotificationService {
         badge: true,
         sound: true,
       );
+
+      final localNotif = FlutterLocalNotificationsPlugin();
+      final androidPlugin = localNotif.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.createNotificationChannel(_urgentAlertsChannel);
 
       // Écoute des notifications reçues quand l'application est ouverte
       FirebaseMessaging.onMessage.listen(_handleIncomingRemoteMessage);

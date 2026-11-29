@@ -72,6 +72,16 @@ class SmartReminderService {
       final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
       await androidPlugin?.requestNotificationsPermission();
+      await androidPlugin?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          'pointagepro_urgent_alerts',
+          'Annonces & Urgences Direction',
+          description: 'Alertes push prioritaires de la direction et ordres de mission',
+          importance: Importance.max,
+          playSound: true,
+          enableVibration: true,
+        ),
+      );
 
       _initialized = true;
     } catch (e) {

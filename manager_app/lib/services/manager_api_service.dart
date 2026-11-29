@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
+import 'maps_link_resolver.dart';
 
 class ManagerSession {
   final String orgId;
@@ -443,10 +444,7 @@ class ManagerApiService {
   // ==================== SITES & GÉOFENCING ====================
 
   Future<Map<String, dynamic>> resolveMapsUrl(String inputUrl) async {
-    final resp = await http
-        .get(Uri.parse('$_apiBaseUrl/api/maps/resolve?url=${Uri.encodeQueryComponent(inputUrl)}'))
-        .timeout(const Duration(seconds: 8));
-    return Map<String, dynamic>.from(jsonDecode(resp.body));
+    return MapsLinkResolver.resolve(inputUrl, backendBaseUrl: _apiBaseUrl);
   }
 
   Future<void> saveSite({
