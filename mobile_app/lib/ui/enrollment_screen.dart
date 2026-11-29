@@ -13,6 +13,7 @@ import '../services/offline_sync_service.dart';
 import '../services/push_notification_service.dart';
 import '../services/security_service.dart';
 import 'main_navigation_screen.dart';
+import 'watillo_logo.dart';
 
 class EnrollmentScreen extends StatefulWidget {
   const EnrollmentScreen({super.key});
@@ -643,36 +644,41 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
                 child: Column(
                   children: [
                     Container(
-                      width: 58,
-                      height: 58,
+                      width: 62,
+                      height: 62,
                       decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(18),
+                        color: const Color(0xFF1D4ED8),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.35), width: 1.5),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.1),
-                            blurRadius: 10,
+                            color: Colors.black.withValues(alpha: 0.14),
+                            blurRadius: 12,
                             offset: const Offset(0, 4),
                           ),
                         ],
                       ),
                       child: const Center(
-                        child: Icon(Icons.fingerprint_rounded, color: Color(0xFF2563EB), size: 36),
+                        child: WatilloLogoMark(
+                          size: 44,
+                          color: Colors.white,
+                          accentColor: Color(0xFF10B981),
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
                     const Text(
-                      "PointagePro Enterprise",
+                      "Watillo",
                       style: TextStyle(
-                        fontSize: 21,
+                        fontSize: 23,
                         fontWeight: FontWeight.w900,
                         color: Colors.white,
-                        letterSpacing: -0.5,
+                        letterSpacing: 0.4,
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      "Authentification & Enrôlement Sécurisé 2026",
+                      "Pointage Biométrique Certifié • Authentification 2026",
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.88), fontSize: 12),
                     ),

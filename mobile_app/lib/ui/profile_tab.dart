@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import '../models/employee_session.dart';
@@ -17,6 +18,7 @@ class ProfileTab extends StatefulWidget {
 
 class _ProfileTabState extends State<ProfileTab> {
   late EmployeeSession _currentSession;
+  String? _localPhotoPath;
   bool _isUpdatingFace = false;
   bool _isCheckingUpdate = false;
 
@@ -24,6 +26,14 @@ class _ProfileTabState extends State<ProfileTab> {
   void initState() {
     super.initState();
     _currentSession = widget.session;
+    _loadLocalPhoto();
+  }
+
+  Future<void> _loadLocalPhoto() async {
+    final path = await OfflineSyncService().getLocalProfilePhotoPath(_currentSession.id);
+    if (mounted && path != null) {
+      setState(() => _localPhotoPath = path);
+    }
   }
 
   Future<void> _handleUpdateFaceSignature() async {
@@ -68,15 +78,19 @@ class _ProfileTabState extends State<ProfileTab> {
       context: context,
       barrierDismissible: false,
       builder: (ctx) => _FaceCaptureModal(
-        onCaptureSuccess: (newVector) async {
+        onCaptureSuccess: (newVector, photoPath) async {
           setState(() => _isUpdatingFace = true);
+          final savedPath = await OfflineSyncService().saveLocalProfilePhoto(_currentSession.id, photoPath);
           final res = await OfflineSyncService().updateFaceSignature(
             employeeId: _currentSession.id,
             newVector: newVector,
             currentUpdateCount: _currentSession.faceUpdateCount,
           );
           if (mounted) {
-            setState(() => _isUpdatingFace = false);
+            setState(() {
+              _isUpdatingFace = false;
+              if (savedPath != null) _localPhotoPath = savedPath;
+            });
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(res['message'] ?? ''),
@@ -191,29 +205,60 @@ class _ProfileTabState extends State<ProfileTab> {
               ),
               child: Row(
                 children: [
-                  Container(
-                    width: 58,
-                    height: 58,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.1),
-                          blurRadius: 8,
-                          offset: const Offset(0, 3),
+                  GestureDetector(
+                    onTap: _isUpdatingFace ? null : _handleUpdateFaceSignature,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Container(
+                          width: 62,
+                          height: 62,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2.5),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.14),
+                                blurRadius: 8,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: ClipOval(
+                            child: (_localPhotoPath != null && File(_localPhotoPath!).existsSync())
+                                ? Image.file(
+                                    File(_localPhotoPath!),
+                                    fit: BoxFit.cover,
+                                    width: 62,
+                                    height: 62,
+                                  )
+                                : Center(
+                                    child: Text(
+                                      _currentSession.initials,
+                                      style: const TextStyle(
+                                        color: Color(0xFF1D4ED8),
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 20,
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                        ),
+                        Positioned(
+                          right: -2,
+                          bottom: -2,
+                          child: Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF10B981),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 1.8),
+                            ),
+                            child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 11),
+                          ),
                         ),
                       ],
-                    ),
-                    child: Center(
-                      child: Text(
-                        _currentSession.initials,
-                        style: const TextStyle(
-                          color: Color(0xFF1D4ED8),
-                          fontWeight: FontWeight.w900,
-                          fontSize: 20,
-                        ),
-                      ),
                     ),
                   ),
                   const SizedBox(width: 16),
@@ -798,7 +843,7 @@ class _SecurityTile extends StatelessWidget {
 }
 
 class _FaceCaptureModal extends StatefulWidget {
-  final Function(String biometricVector) onCaptureSuccess;
+  final Function(String biometricVector, String photoPath) onCaptureSuccess;
 
   const _FaceCaptureModal({required this.onCaptureSuccess});
 
@@ -851,7 +896,10 @@ class _FaceCaptureModalState extends State<_FaceCaptureModal> {
     try {
       final photo = await _cameraController!.takePicture();
       final bytes = await photo.readAsBytes();
-      final result = await FaceRecognitionService().analyzeFaceImage(bytes);
+      final result = await FaceRecognitionService().analyzeFaceCapture(
+        imagePath: photo.path,
+        imageBytes: bytes,
+      );
 
       if (!result.isValidFace) {
         setState(() {
@@ -861,7 +909,7 @@ class _FaceCaptureModalState extends State<_FaceCaptureModal> {
         return;
       }
 
-      widget.onCaptureSuccess(result.biometricVector);
+      widget.onCaptureSuccess(result.biometricVector, photo.path);
       if (mounted) Navigator.pop(context);
     } catch (e) {
       setState(() {

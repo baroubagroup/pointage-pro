@@ -19,6 +19,7 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
   bool _isLoading = true;
   Map<String, dynamic> _stats = {};
   List<PunchModel> _recentPunches = [];
+  List<Map<String, dynamic>> _justifications = [];
   int _selectedPeriodIndex = 0; // 0: Jour, 1: Semaine, 2: Mois, 3: Année
 
   late AnimationController _animController;
@@ -49,10 +50,12 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
     try {
       final stats = await _syncService.getEmployeeStats(widget.session.id, session: widget.session);
       final punches = await _syncService.getRecentPunches(widget.session.id);
+      final justifs = await _syncService.getEmployeeJustifications(widget.session.id);
       if (mounted) {
         setState(() {
           _stats = stats;
           _recentPunches = punches;
+          _justifications = justifs;
           _isLoading = false;
         });
         _animController.forward(from: 0.0);
@@ -496,6 +499,115 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
                                 separatorBuilder: (_, __) => const SizedBox(height: 10),
                                 itemBuilder: (context, index) {
                                   return _buildBentoPunchTile(_recentPunches[index]);
+                                },
+                              ),
+
+                            const SizedBox(height: 22),
+
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  "Mes Demandes & Justifications",
+                                  style: TextStyle(
+                                    color: Color(0xFF0F172A),
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 15,
+                                    letterSpacing: -0.3,
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    "${_justifications.length}",
+                                    style: const TextStyle(
+                                      color: Color(0xFF1D4ED8),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            if (_justifications.isEmpty)
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(16),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                child: const Text(
+                                  "Aucune justification soumise récemment.",
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                                ),
+                              )
+                            else
+                              ListView.separated(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                itemCount: _justifications.length,
+                                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                                itemBuilder: (context, idx) {
+                                  final item = _justifications[idx];
+                                  final status = item['status']?.toString() ?? 'PENDING';
+                                  final reason = item['reason_text']?.toString() ??
+                                      item['reason_category']?.toString() ??
+                                      'Justificatif';
+                                  final isApproved = status == 'APPROVED';
+                                  final isRejected = status == 'REJECTED';
+                                  final badgeColor = isApproved
+                                      ? const Color(0xFF10B981)
+                                      : (isRejected ? const Color(0xFFEF4444) : const Color(0xFFF59E0B));
+                                  final badgeText = isApproved
+                                      ? "Approuvé"
+                                      : (isRejected ? "Refusé" : "En attente");
+                                  return Container(
+                                    padding: const EdgeInsets.all(14),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(18),
+                                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            reason,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Color(0xFF0F172A),
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: badgeColor.withValues(alpha: 0.12),
+                                            borderRadius: BorderRadius.circular(10),
+                                          ),
+                                          child: Text(
+                                            badgeText,
+                                            style: TextStyle(
+                                              color: badgeColor,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
                                 },
                               ),
                           ],

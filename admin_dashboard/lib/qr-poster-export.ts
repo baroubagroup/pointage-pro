@@ -318,8 +318,8 @@ export async function downloadA4EnrollmentPosterPdf(opts: A4PosterPdfOptions): P
   ctx.fillStyle = '#94A3B8';
   ctx.font = '18px sans-serif';
   const footerText = opts.supportContact
-    ? `PointagePro • Assistance Direction : ${opts.supportContact}`
-    : 'PointagePro • Système Sécurisé de Présence par Satellite WGS84';
+    ? `Watillo • Assistance Direction : ${opts.supportContact}`
+    : 'Watillo • Système Sécurisé de Présence par Satellite WGS84';
   ctx.fillText(footerText, W / 2, 1696);
 
   // Encodage JPEG + PDF A4
@@ -340,7 +340,7 @@ export async function downloadA4EnrollmentPosterPdf(opts: A4PosterPdfOptions): P
   const blobUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = blobUrl;
-  link.download = `Affiche_A4_PointagePro_${opts.orgCode}.pdf`;
+  link.download = `Affiche_A4_Watillo_${opts.orgCode}.pdf`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

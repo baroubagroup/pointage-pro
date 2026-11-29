@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
+import { WatilloLogo } from '@/components/watillo-logo';
 import {
   Smartphone,
   Fingerprint,
@@ -244,15 +245,15 @@ export default function MaquetteEmployePage() {
       <div className="w-full max-w-5xl bg-white border border-slate-200/90 rounded-3xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-2xl bg-[#1D4ED8] text-white flex items-center justify-center shadow-sm">
-            <Smartphone className="w-5 h-5" />
+            <WatilloLogo className="w-7 h-7" color="#FFFFFF" accentColor="#10B981" />
           </div>
           <div>
             <div className="flex items-center gap-2">
               <h1 className="font-black text-sm sm:text-base text-slate-900">
-                Proposition Maquette — App Employé Mobile
+                Watillo — App Employé Mobile
               </h1>
               <span className="px-2 py-0.5 rounded-full bg-blue-50 text-[#1D4ED8] border border-blue-200 text-[10px] font-extrabold">
-                Harmonie 100% App Gérant
+                Harmonie 100% Watillo Gérant
               </span>
             </div>
             <p className="text-[11px] text-slate-500">
@@ -372,10 +373,10 @@ export default function MaquetteEmployePage() {
           <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#F4F7FD]">
             {/* Hero Bleu Royal identique Maquette Gérant */}
             <div className="bg-linear-to-br from-[#1D4ED8] via-[#2563EB] to-[#3B82F6] rounded-3xl p-5 text-white text-center space-y-2 shadow-lg shadow-blue-500/25">
-              <div className="w-12 h-12 rounded-2xl bg-white text-[#1D4ED8] mx-auto flex items-center justify-center shadow-sm">
-                <Fingerprint className="w-7 h-7" />
+              <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 mx-auto flex items-center justify-center shadow-sm">
+                <WatilloLogo className="w-8 h-8" color="#FFFFFF" accentColor="#10B981" />
               </div>
-              <h2 className="font-black text-lg tracking-tight">PointagePro Collaborateur</h2>
+              <h2 className="font-black text-lg tracking-tight">Watillo Collaborateur</h2>
               <p className="text-[11px] text-blue-100">
                 Connexion rapide et sécurisée (sans date de naissance)
               </p>
@@ -773,7 +774,7 @@ export default function MaquetteEmployePage() {
                               : 'bg-linear-to-br from-[#EFF6FF] via-[#DBEAFE] to-[#BFDBFE] border-[#1D4ED8] text-[#1D4ED8] shadow-[0_14px_34px_rgba(29,78,216,0.32)]'
                         }`}
                       >
-                        <Fingerprint className="w-20 h-20 stroke-[2] drop-shadow-xs" />
+                        <WatilloLogo className="w-20 h-20 drop-shadow-xs" color="currentColor" accentColor={isInZone ? '#10B981' : '#BE123C'} />
                         <span className="text-[9.5px] font-black uppercase tracking-widest mt-0.5">
                           {!isInZone
                             ? 'Hors Zone'

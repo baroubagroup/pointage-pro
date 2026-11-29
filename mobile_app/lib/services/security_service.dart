@@ -55,7 +55,7 @@ class SecurityService {
       }
 
       return await _localAuth.authenticate(
-        localizedReason: "PointagePro : Confirmez votre identité (Empreinte / Face ID / PIN)",
+        localizedReason: "Watillo : Confirmez votre identité (Empreinte / Face ID / PIN)",
         options: const AuthenticationOptions(
           biometricOnly: false,
           stickyAuth: true,

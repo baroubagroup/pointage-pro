@@ -125,7 +125,7 @@ class UpdateService {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  "PointagePro est parfaitement à jour (v$currentAppVersion). Aucune nouvelle mise à jour requise.",
+                  "Watillo est parfaitement à jour (v$currentAppVersion). Aucune nouvelle mise à jour requise.",
                   style: const TextStyle(fontSize: 12.5),
                 ),
               ),

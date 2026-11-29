@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
@@ -124,13 +125,40 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
       final XFile photo = await _cameraController!.takePicture();
       final Uint8List imageBytes = await photo.readAsBytes();
 
-      // 2. Analyse faciale réelle en mémoire vive (RAM)
+      // 2. Analyse faciale réelle ML Kit en mémoire vive (RAM), comparaison obligatoire avec le collègue ciblé
       final faceService = FaceRecognitionService();
       final targetVector = _selectedColleague!['face_embedding_vector'] as String?;
-      final verification = await faceService.analyzeFaceImage(imageBytes, targetColleagueVector: targetVector);
+      final colleagueId = _selectedColleague!['id'] as String;
+      final colleagueName = (_selectedColleague!['full_name'] as String?) ?? 'Collaborateur';
+
+      final verification = await faceService.analyzeFaceCapture(
+        imagePath: photo.path,
+        imageBytes: imageBytes,
+        targetColleagueVector: targetVector,
+        requireTargetMatch: true,
+      );
+
+      // Suppression immédiate du fichier temporaire (aucune photo conservée pour le dépannage)
+      try {
+        await File(photo.path).delete();
+      } catch (_) {}
 
       if (!verification.isValidFace) {
-        throw Exception(verification.errorMessage ?? "Visage non détecté.");
+        if (targetVector != null && targetVector.trim().isNotEmpty) {
+          _syncService.reportFraudSuspicion(
+            orgId: widget.currentSession.orgId,
+            orgCode: widget.currentSession.orgCode,
+            employeeId: colleagueId,
+            employeeName: colleagueName,
+            reasonCode: 'FACE_MISMATCH_ASSISTED',
+            details: {
+              'assisted_by_id': widget.currentSession.id,
+              'assisted_by_name': widget.currentSession.fullName,
+              'similarity_percent': verification.confidenceScore,
+            },
+          );
+        }
+        throw Exception(verification.errorMessage ?? "Visage non reconnu.");
       }
 
       setState(() {
@@ -142,10 +170,20 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
       final device = await _securityService.getDeviceMetadata();
       String? currentBssid = await _securityService.getConnectedWifiBssid();
 
-      // 3. Création du pointage pour le collègue
-      final colleagueId = _selectedColleague!['id'];
-      final colleagueName = _selectedColleague!['full_name'];
+      if (position.isMocked) {
+        _syncService.reportFraudSuspicion(
+          orgId: widget.currentSession.orgId,
+          orgCode: widget.currentSession.orgCode,
+          employeeId: widget.currentSession.id,
+          employeeName: widget.currentSession.fullName,
+          reasonCode: 'MOCK_GPS_DETECTED',
+          deviceId: device.deviceId,
+          details: {'context': 'colleague_assistance', 'colleague_id': colleagueId},
+        );
+        throw Exception("Position GPS simulée (Fake GPS) détectée. Pointage bloqué.");
+      }
 
+      // 4. Création du pointage pour le collègue
       PunchModel assistedPunch = PunchModel(
         userId: colleagueId,
         establishmentId: widget.currentSession.establishmentId,
@@ -159,10 +197,10 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
         deviceId: device.deviceId,
         deviceModel: "${device.model} (Assistance par ${widget.currentSession.fullName})",
         wifiBssid: currentBssid,
-        flagReasons: ["ASSISTANCE_DEPANNAGE", "VISAGE_CERTIFIE_RAM", "SANS_STOCKAGE_PHOTO"],
+        flagReasons: ["ASSISTANCE_DEPANNAGE", "MLKIT_FACE_MATCH_${verification.confidenceScore.round()}", "SANS_STOCKAGE_PHOTO"],
       );
 
-      // 4. Enregistrement en base avec flag d'assistance
+      // 5. Enregistrement en base avec flag d'assistance
       await _syncService.savePunchLocally(
         assistedPunch,
         isAssisted: true,
@@ -173,7 +211,7 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
         setState(() {
           _isVerifying = false;
           _verificationSuccess = true;
-          _scanStatusText = "Authentification faciale réussie (98.6%)\nPointage validé pour $colleagueName !";
+          _scanStatusText = "Authentification faciale réussie (${verification.confidenceScore.toStringAsFixed(1)}%)\nPointage validé pour $colleagueName !";
         });
       }
     } catch (e) {
@@ -298,8 +336,13 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
                                       style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
                                     ),
                                     Text(
-                                      "Matricule : $matricule",
-                                      style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10),
+                                      "Matricule : $matricule • ${(col['face_embedding_vector']?.toString().isNotEmpty == true) ? 'Face ID actif' : 'Face ID manquant'}",
+                                      style: TextStyle(
+                                        color: (col['face_embedding_vector']?.toString().isNotEmpty == true)
+                                            ? const Color(0xFF34D399)
+                                            : const Color(0xFFF59E0B),
+                                        fontSize: 10,
+                                      ),
                                     ),
                                   ],
                                 ),

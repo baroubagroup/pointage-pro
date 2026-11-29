@@ -15,9 +15,10 @@ import {
 
 export default function ApkDownloadPage() {
   const [downloadStarted, setDownloadStarted] = useState(false);
-  const [orgName, setOrgName] = useState('PointagePro');
+  const [orgName, setOrgName] = useState('Watillo');
   const [orgLogo, setOrgLogo] = useState<string | null>(null);
 
+  const LOCAL_APK_URL = '/api/app/download';
   const CDN_APK_URL = 'https://ylrnxuphtaoazlhlmnsd.supabase.co/storage/v1/object/public/apk_downloads/pointage-pro-v9.apk';
 
   useEffect(() => {
@@ -47,8 +48,8 @@ export default function ApkDownloadPage() {
   const handleDownload = () => {
     setDownloadStarted(true);
     const link = document.createElement('a');
-    link.href = CDN_APK_URL;
-    link.setAttribute('download', 'pointage-pro.apk');
+    link.href = LOCAL_APK_URL;
+    link.setAttribute('download', 'watillo-employe.apk');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -98,7 +99,7 @@ export default function ApkDownloadPage() {
             </span>
             
             <h2 className="text-2xl font-black text-slate-900 tracking-tight pt-1">
-              Application Mobile PointagePro
+              Application Mobile Watillo
             </h2>
             <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
               Horodatage satellite inaltérable, géofencing WGS84, sécurité biométrique et activation sans mot de passe pour <strong>{orgName}</strong>.
@@ -122,7 +123,16 @@ export default function ApkDownloadPage() {
               </p>
             )}
 
-            {/* Liens Miroir */}
+            {/* Bouton Watillo Gérant + Lien Miroir */}
+            <a
+              href="/api/app/download?app=gerant"
+              download="watillo-gerant.apk"
+              className="w-full flex items-center justify-center gap-2.5 bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-400/30 font-extrabold py-3 px-5 rounded-2xl transition text-xs"
+            >
+              <ShieldCheck className="w-4 h-4 text-amber-400" />
+              <span>Télécharger l&apos;APK Dirigeant : Watillo Gérant (.apk)</span>
+            </a>
+
             <div className="flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-4 text-center pt-1">
               <a
                 href={CDN_APK_URL}
@@ -142,7 +152,7 @@ export default function ApkDownloadPage() {
               Guide d'installation rapide Android :
             </h3>
             <ol className="text-xs text-slate-600 space-y-2 list-decimal list-inside pl-1 leading-relaxed">
-              <li>Appuyez sur le bouton vert ci-dessus pour télécharger <strong className="text-slate-800 font-mono">pointage-pro.apk</strong>.</li>
+              <li>Appuyez sur le bouton vert ci-dessus pour télécharger <strong className="text-slate-800 font-mono">watillo-employe.apk</strong>.</li>
               <li>Ouvrez le fichier téléchargé depuis la barre de notification ou le dossier <strong className="text-slate-800">Téléchargements</strong>.</li>
               <li>Si Android affiche <em>« Source inconnue »</em>, appuyez sur <strong className="text-slate-800">Paramètres</strong> et cochez <strong className="text-emerald-700">« Autoriser cette source »</strong>.</li>
               <li>Appuyez sur <strong className="text-slate-800">Installer</strong>, ouvrez l'application et scannez votre QR Code d'activation !</li>
@@ -155,7 +165,7 @@ export default function ApkDownloadPage() {
       {/* Footer Sécurité */}
       <footer className="w-full max-w-lg text-center py-3 text-xs text-slate-400 flex items-center justify-center gap-2">
         <ShieldCheck className="w-4 h-4 text-emerald-600" />
-        <span>PointagePro Enterprise • Certifié Satellite WGS84 & TLS 1.3</span>
+        <span>Watillo Enterprise • Certifié Satellite WGS84 &amp; TLS 1.3</span>
       </footer>
 
     </div>

@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/employee_session.dart';
 import '../models/punch_model.dart';
@@ -253,8 +255,17 @@ class OfflineSyncService {
     // Données de l'organisation rattachée
     final orgData = emp['pointage_organizations'];
     final orgId = (emp['org_id'] as String?) ?? (orgData?['id'] as String?) ?? '53055b65-de5a-40af-9f1c-d27bd83e7c68';
-    final orgName = (orgData?['name'] as String?) ?? 'PointagePro Enterprise';
+    final orgName = (orgData?['name'] as String?) ?? 'Watillo Enterprise';
     final orgCode = (orgData?['org_code'] as String?) ?? 'ORG-PRO';
+
+    // Garde Anti-Multi-Compte sur ce téléphone
+    await _enforceSingleAccountDeviceGuard(
+      targetEmployeeId: empId,
+      targetEmployeeName: fullName,
+      orgId: orgId,
+      orgCode: orgCode,
+      deviceId: deviceId,
+    );
 
     // Données de l'établissement
     final estData = emp['pointage_establishments'];
@@ -332,6 +343,7 @@ class OfflineSyncService {
     );
 
     await saveEmployeeSession(session);
+    await saveDeviceLock(empId, orgId);
     return session;
   }
 
@@ -546,6 +558,15 @@ class OfflineSyncService {
 
     final emp = empList.first;
     final empId = emp['id'] as String;
+    final orgCodeResolved = (org['org_code'] as String?) ?? cleanOrg;
+
+    await _enforceSingleAccountDeviceGuard(
+      targetEmployeeId: empId,
+      targetEmployeeName: emp['full_name']?.toString() ?? 'Collaborateur',
+      orgId: orgId,
+      orgCode: orgCodeResolved,
+      deviceId: deviceId,
+    );
 
     if (emp['is_active'] == false) {
       throw Exception("Ce profil collaborateur a été archivé par la direction.");
@@ -657,6 +678,7 @@ class OfflineSyncService {
     );
 
     await saveEmployeeSession(session);
+    await saveDeviceLock(empId, orgId);
     return session;
   }
 
@@ -673,7 +695,7 @@ class OfflineSyncService {
           final emp = data.first;
           final orgData = emp['pointage_organizations'];
           final orgId = (emp['org_id'] as String?) ?? (orgData?['id'] as String?) ?? '53055b65-de5a-40af-9f1c-d27bd83e7c68';
-          final orgName = (orgData?['name'] as String?) ?? 'PointagePro Enterprise';
+          final orgName = (orgData?['name'] as String?) ?? 'Watillo Enterprise';
           final orgCode = (orgData?['org_code'] as String?) ?? 'ORG-PRO';
 
           final estData = emp['pointage_establishments'];
@@ -1006,6 +1028,9 @@ class OfflineSyncService {
         if (currentSession != null) {
           final updated = EmployeeSession(
             id: currentSession.id,
+            orgId: currentSession.orgId,
+            orgName: currentSession.orgName,
+            orgCode: currentSession.orgCode,
             fullName: currentSession.fullName,
             phone: currentSession.phone,
             role: currentSession.role,
@@ -1316,6 +1341,136 @@ class OfflineSyncService {
   Future<void> markBroadcastSeen(String broadcastId) async {
     if (broadcastId.trim().isEmpty) return;
     await setMetaValue('last_seen_broadcast_id', broadcastId.trim());
+  }
+
+  // ==================== PHOTO LOCALE & ANTI-FRAUDE 3 PALIERS ====================
+
+  /// Copie la photo capturée en direct dans le stockage privé local (jamais envoyée sur le cloud).
+  Future<String?> saveLocalProfilePhoto(String employeeId, String tempPhotoPath) async {
+    try {
+      final src = File(tempPhotoPath);
+      if (!await src.exists()) return null;
+      final dir = await getApplicationDocumentsDirectory();
+      final cleanId = employeeId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final destPath = '${dir.path}/watillo_profile_$cleanId.jpg';
+      await src.copy(destPath);
+      await setMetaValue('local_profile_photo_$cleanId', destPath);
+      return destPath;
+    } catch (e) {
+      print("Erreur saveLocalProfilePhoto: $e");
+      return null;
+    }
+  }
+
+  Future<String?> getLocalProfilePhotoPath(String employeeId) async {
+    try {
+      final cleanId = employeeId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final saved = await getMetaValue('local_profile_photo_$cleanId');
+      if (saved != null && saved.isNotEmpty && await File(saved).exists()) {
+        return saved;
+      }
+      final dir = await getApplicationDocumentsDirectory();
+      final fallback = '${dir.path}/watillo_profile_$cleanId.jpg';
+      if (await File(fallback).exists()) {
+        return fallback;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> saveDeviceLock(String employeeId, String orgId) async {
+    await setMetaValue('device_locked_employee_id', employeeId);
+    await setMetaValue('device_locked_org_id', orgId);
+  }
+
+  Future<String?> getDeviceLockedEmployeeId() async {
+    return await getMetaValue('device_locked_employee_id');
+  }
+
+  Future<void> _enforceSingleAccountDeviceGuard({
+    required String targetEmployeeId,
+    required String targetEmployeeName,
+    required String orgId,
+    required String orgCode,
+    required String deviceId,
+  }) async {
+    final lockedEmpId = await getDeviceLockedEmployeeId();
+    if (lockedEmpId == null || lockedEmpId.isEmpty || lockedEmpId == targetEmployeeId) {
+      return;
+    }
+
+    // Vérifier dans Supabase si l'ancien profil est toujours scellé à ce téléphone
+    bool oldStillBoundToDevice = true;
+    try {
+      final checkResp = await http.get(
+        Uri.parse("$_supabaseUrl/rest/v1/pointage_employees?id=eq.$lockedEmpId&select=bound_device_id,is_active&limit=1"),
+        headers: _headers,
+      ).timeout(const Duration(seconds: 6));
+      if (checkResp.statusCode == 200) {
+        final rows = jsonDecode(checkResp.body) as List<dynamic>;
+        if (rows.isEmpty) {
+          oldStillBoundToDevice = false;
+        } else {
+          final bound = rows.first['bound_device_id']?.toString() ?? '';
+          final active = rows.first['is_active'] != false;
+          if (!active || bound != deviceId) {
+            oldStillBoundToDevice = false;
+          }
+        }
+      }
+    } catch (_) {
+      // Par sécurité hors-ligne, on maintient le verrou
+      oldStillBoundToDevice = true;
+    }
+
+    if (oldStillBoundToDevice) {
+      await reportFraudSuspicion(
+        orgId: orgId,
+        orgCode: orgCode,
+        employeeId: targetEmployeeId,
+        employeeName: targetEmployeeName,
+        reasonCode: 'MULTI_ACCOUNT_DEVICE_ATTEMPT',
+        deviceId: deviceId,
+        details: {'locked_employee_id': lockedEmpId},
+      );
+      throw Exception(
+        "Appareil déjà verrouillé sur un autre collaborateur. Demandez au Gérant de délier l'appareil ou utilisez le bouton 'Aider un Collègue'.",
+      );
+    }
+  }
+
+  /// Remonte un incident de suspicion (barème 3 paliers) vers /api/fraud/report sans bloquer l'UX.
+  Future<Map<String, dynamic>?> reportFraudSuspicion({
+    required String orgId,
+    String? orgCode,
+    required String employeeId,
+    required String employeeName,
+    required String reasonCode,
+    String? deviceId,
+    Map<String, dynamic>? details,
+  }) async {
+    try {
+      final url = Uri.parse("$_apiBaseUrl/api/fraud/report");
+      final resp = await http.post(
+        url,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'org_id': orgId,
+          if (orgCode != null) 'org_code': orgCode,
+          'employee_id': employeeId,
+          'employee_name': employeeName,
+          'reason_code': reasonCode,
+          if (deviceId != null) 'device_id': deviceId,
+          if (details != null) 'details': details,
+        }),
+      ).timeout(const Duration(seconds: 6));
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        return Map<String, dynamic>.from(jsonDecode(resp.body));
+      }
+    } catch (e) {
+      print("Avertissement reportFraudSuspicion ($reasonCode): $e");
+    }
+    return null;
   }
 }
 

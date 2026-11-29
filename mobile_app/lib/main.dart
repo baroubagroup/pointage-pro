@@ -32,14 +32,14 @@ class PointageApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'PointagePro Enterprise',
+      title: 'Watillo',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF3B82F6),
-          brightness: Brightness.dark,
+          seedColor: const Color(0xFF1D4ED8),
+          brightness: Brightness.light,
         ),
-        scaffoldBackgroundColor: const Color(0xFF0F172A),
+        scaffoldBackgroundColor: const Color(0xFFF4F7FD),
         useMaterial3: true,
         fontFamily: 'Roboto',
       ),

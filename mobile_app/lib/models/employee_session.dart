@@ -33,7 +33,7 @@ class EmployeeSession {
   EmployeeSession({
     required this.id,
     this.orgId = "53055b65-de5a-40af-9f1c-d27bd83e7c68",
-    this.orgName = "PointagePro Enterprise",
+    this.orgName = "Watillo Enterprise",
     this.orgCode = "ORG-NB-2026-3653TB",
     required this.fullName,
     required this.phone,
@@ -111,7 +111,7 @@ class EmployeeSession {
     return EmployeeSession(
       id: map['id'] ?? '',
       orgId: map['org_id'] ?? '53055b65-de5a-40af-9f1c-d27bd83e7c68',
-      orgName: map['org_name'] ?? 'PointagePro Enterprise',
+      orgName: map['org_name'] ?? 'Watillo Enterprise',
       orgCode: map['org_code'] ?? 'ORG-NB-2026-3653TB',
       fullName: map['full_name'] ?? 'Collaborateur',
       phone: map['phone'] ?? '',

@@ -1,0 +1,715 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart';
+import 'package:sqflite/sqflite.dart';
+
+class ManagerSession {
+  final String orgId;
+  final String orgName;
+  final String orgCode;
+  final String managerName;
+
+  const ManagerSession({
+    required this.orgId,
+    required this.orgName,
+    required this.orgCode,
+    required this.managerName,
+  });
+
+  Map<String, dynamic> toMap() => {
+        'id': 1,
+        'org_id': orgId,
+        'org_name': orgName,
+        'org_code': orgCode,
+        'manager_name': managerName,
+      };
+
+  factory ManagerSession.fromMap(Map<String, dynamic> map) => ManagerSession(
+        orgId: map['org_id']?.toString() ?? '',
+        orgName: map['org_name']?.toString() ?? 'Watillo Enterprise',
+        orgCode: map['org_code']?.toString() ?? '',
+        managerName: map['manager_name']?.toString() ?? 'Direction',
+      );
+}
+
+class ManagerApiService {
+  static final ManagerApiService _instance = ManagerApiService._internal();
+  factory ManagerApiService() => _instance;
+  ManagerApiService._internal();
+
+  static const String _defaultSupabaseUrl = 'https://ylrnxuphtaoazlhlmnsd.supabase.co';
+  static const String _defaultApiKey =
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlscm54dXBodGFvYXpsaGxtbnNkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYzMDc3NDgsImV4cCI6MjEwMTg4Mzc0OH0._F9Kr-vgD_nahWhVfYJDhP8xRhDw_HyukIHWw5yOC8g';
+  static const String _defaultApiBaseUrl = 'https://pointage-pro.vercel.app';
+  static const String _githubBootstrapUrl =
+      'https://raw.githubusercontent.com/baroubagroup/pointage-pro/master/remote_bootstrap.json';
+
+  String _supabaseUrl = _defaultSupabaseUrl;
+  String _apiKey = _defaultApiKey;
+  String _backupSupabaseUrl = '';
+  String _backupSupabaseAnonKey = '';
+  String _apiBaseUrl = _defaultApiBaseUrl;
+
+  String get apiBaseUrl => _apiBaseUrl;
+  Database? _db;
+
+  Map<String, String> get _headers => {
+        'Content-Type': 'application/json',
+        'apikey': _apiKey,
+        'Authorization': 'Bearer $_apiKey',
+        'Prefer': 'return=representation',
+      };
+
+  Future<Database> _getDb() async {
+    if (_db != null) return _db!;
+    final dbPath = await getDatabasesPath();
+    final path = join(dbPath, 'watillo_gerant.db');
+    _db = await openDatabase(
+      path,
+      version: 1,
+      onCreate: (db, version) async {
+        await db.execute('''
+          CREATE TABLE manager_session (
+            id INTEGER PRIMARY KEY,
+            org_id TEXT,
+            org_name TEXT,
+            org_code TEXT,
+            manager_name TEXT
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE app_meta (
+            meta_key TEXT PRIMARY KEY,
+            meta_value TEXT
+          )
+        ''');
+      },
+    );
+    return _db!;
+  }
+
+  Future<void> initialize() async {
+    await _getDb();
+    await _loadRemoteConfig();
+    refreshRemoteConfig().catchError((_) => false);
+  }
+
+  Future<String?> getMeta(String key) async {
+    try {
+      final db = await _getDb();
+      final rows = await db.query('app_meta', where: 'meta_key = ?', whereArgs: [key], limit: 1);
+      if (rows.isNotEmpty) return rows.first['meta_value']?.toString();
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> setMeta(String key, String value) async {
+    try {
+      final db = await _getDb();
+      await db.insert('app_meta', {'meta_key': key, 'meta_value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
+    } catch (_) {}
+  }
+
+  Future<void> _loadRemoteConfig() async {
+    final sUrl = await getMeta('remote_supabase_url');
+    final sKey = await getMeta('remote_supabase_anon_key');
+    final bUrl = await getMeta('remote_backup_supabase_url');
+    final bKey = await getMeta('remote_backup_supabase_anon_key');
+    final apiUrl = await getMeta('remote_api_base_url');
+    if (sUrl != null && sUrl.startsWith('http')) _supabaseUrl = sUrl;
+    if (sKey != null && sKey.isNotEmpty) _apiKey = sKey;
+    if (bUrl != null && bUrl.startsWith('http')) _backupSupabaseUrl = bUrl;
+    if (bKey != null && bKey.isNotEmpty) _backupSupabaseAnonKey = bKey;
+    if (apiUrl != null && apiUrl.startsWith('http')) _apiBaseUrl = apiUrl;
+  }
+
+  Future<bool> refreshRemoteConfig() async {
+    try {
+      final res = await http.get(Uri.parse(_githubBootstrapUrl)).timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final cfg = jsonDecode(res.body);
+        if (cfg is Map<String, dynamic>) {
+          final pUrl = cfg['primary_supabase_url']?.toString() ?? '';
+          final pKey = cfg['primary_supabase_anon_key']?.toString() ?? '';
+          final bUrl = cfg['backup_supabase_url']?.toString() ?? '';
+          final bKey = cfg['backup_supabase_anon_key']?.toString() ?? '';
+          final aBase = cfg['api_base_url']?.toString() ?? '';
+          if (pUrl.startsWith('http') && pKey.isNotEmpty) {
+            _supabaseUrl = pUrl;
+            _apiKey = pKey;
+            await setMeta('remote_supabase_url', pUrl);
+            await setMeta('remote_supabase_anon_key', pKey);
+          }
+          if (bUrl.startsWith('http') && bKey.isNotEmpty) {
+            _backupSupabaseUrl = bUrl;
+            _backupSupabaseAnonKey = bKey;
+            await setMeta('remote_backup_supabase_url', bUrl);
+            await setMeta('remote_backup_supabase_anon_key', bKey);
+          }
+          if (aBase.startsWith('http')) {
+            _apiBaseUrl = aBase;
+            await setMeta('remote_api_base_url', aBase);
+          }
+          return true;
+        }
+      }
+    } catch (_) {}
+    if (_backupSupabaseUrl.startsWith('http') && _backupSupabaseAnonKey.isNotEmpty) {
+      _supabaseUrl = _backupSupabaseUrl;
+      _apiKey = _backupSupabaseAnonKey;
+      return true;
+    }
+    return false;
+  }
+
+  // ==================== SESSION GÉRANT ====================
+
+  Future<ManagerSession?> getStoredSession() async {
+    try {
+      final db = await _getDb();
+      final rows = await db.query('manager_session', limit: 1);
+      if (rows.isNotEmpty) {
+        final s = ManagerSession.fromMap(rows.first);
+        if (s.orgId.isNotEmpty) return s;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> saveSession(ManagerSession session) async {
+    final db = await _getDb();
+    await db.delete('manager_session');
+    await db.insert('manager_session', session.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> clearSession() async {
+    final db = await _getDb();
+    await db.delete('manager_session');
+  }
+
+  Future<List<Map<String, dynamic>>> fetchOrganizations() async {
+    try {
+      final resp = await http
+          .get(
+            Uri.parse('$_supabaseUrl/rest/v1/pointage_organizations?select=id,name,org_code,created_at&order=created_at.desc&limit=10'),
+            headers: _headers,
+          )
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(jsonDecode(resp.body));
+      }
+    } catch (e) {
+      debugPrint('Erreur fetchOrganizations: $e');
+    }
+    return [];
+  }
+
+  Future<ManagerSession> signInWithOrgCode(String rawCode, String managerName) async {
+    final cleanCode = rawCode.trim().toUpperCase();
+    if (cleanCode.isEmpty) {
+      throw Exception("Veuillez saisir le Code Entreprise (ex: ORG-...).");
+    }
+    final enc = Uri.encodeQueryComponent(cleanCode);
+    final url = Uri.parse(
+      '$_supabaseUrl/rest/v1/pointage_organizations?select=id,name,org_code&org_code=ilike.$enc&limit=1',
+    );
+    final resp = await http.get(url, headers: _headers).timeout(const Duration(seconds: 10));
+    if (resp.statusCode != 200) {
+      throw Exception("Erreur serveur (${resp.statusCode}). Vérifiez votre connexion.");
+    }
+    final list = jsonDecode(resp.body) as List<dynamic>;
+    if (list.isEmpty) {
+      throw Exception("Code Entreprise '$cleanCode' introuvable. Vérifiez avec votre administrateur.");
+    }
+    final org = list.first as Map<String, dynamic>;
+    final session = ManagerSession(
+      orgId: org['id'].toString(),
+      orgName: org['name']?.toString() ?? 'Watillo Enterprise',
+      orgCode: org['org_code']?.toString() ?? cleanCode,
+      managerName: managerName.trim().isNotEmpty ? managerName.trim() : 'Direction',
+    );
+    await saveSession(session);
+    return session;
+  }
+
+  // ==================== CHARGEMENT COMPLET DU COCKPIT ====================
+
+  Future<Map<String, dynamic>> loadDashboardSnapshot({
+    required String orgId,
+    required DateTime startDate,
+    required DateTime endDate,
+  }) async {
+    final startUtc = DateTime(startDate.year, startDate.month, startDate.day, 0, 0, 0).toUtc().toIso8601String();
+    final endUtc = DateTime(endDate.year, endDate.month, endDate.day, 23, 59, 59).toUtc().toIso8601String();
+
+    final results = await Future.wait([
+      http.get(Uri.parse('$_supabaseUrl/rest/v1/pointage_organizations?id=eq.$orgId&select=*&limit=1'), headers: _headers),
+      http.get(
+        Uri.parse('$_supabaseUrl/rest/v1/pointage_establishments?org_id=eq.$orgId&is_active=eq.true&order=created_at.asc'),
+        headers: _headers,
+      ),
+      http.get(
+        Uri.parse(
+          '$_supabaseUrl/rest/v1/pointage_employees?org_id=eq.$orgId&is_active=eq.true&select=*,pointage_establishments(id,name),pointage_schedules(id,name)&order=full_name.asc',
+        ),
+        headers: _headers,
+      ),
+      http.get(
+        Uri.parse('$_supabaseUrl/rest/v1/pointage_schedules?org_id=eq.$orgId&is_active=eq.true&order=created_at.asc'),
+        headers: _headers,
+      ),
+      http.get(
+        Uri.parse(
+          '$_supabaseUrl/rest/v1/pointage_logs?org_id=eq.$orgId&recorded_at_utc=gte.$startUtc&recorded_at_utc=lte.$endUtc&select=*,pointage_employees(full_name,employee_matricule,phone,device_model),pointage_establishments(name,radius_meters)&order=recorded_at_utc.desc&limit=250',
+        ),
+        headers: _headers,
+      ),
+      http.get(
+        Uri.parse(
+          '$_supabaseUrl/rest/v1/pointage_audit_logs?org_id=eq.$orgId&order=created_at.desc&limit=80',
+        ),
+        headers: _headers,
+      ),
+    ]);
+
+    Map<String, dynamic>? org;
+    if (results[0].statusCode == 200) {
+      final list = jsonDecode(results[0].body) as List<dynamic>;
+      if (list.isNotEmpty) org = Map<String, dynamic>.from(list.first);
+    }
+
+    final sites = results[1].statusCode == 200
+        ? List<Map<String, dynamic>>.from(jsonDecode(results[1].body))
+        : <Map<String, dynamic>>[];
+
+    final employees = results[2].statusCode == 200
+        ? List<Map<String, dynamic>>.from(jsonDecode(results[2].body))
+        : <Map<String, dynamic>>[];
+
+    final schedules = results[3].statusCode == 200
+        ? List<Map<String, dynamic>>.from(jsonDecode(results[3].body))
+        : <Map<String, dynamic>>[];
+
+    final logs = results[4].statusCode == 200
+        ? List<Map<String, dynamic>>.from(jsonDecode(results[4].body))
+        : <Map<String, dynamic>>[];
+
+    final auditLogs = results[5].statusCode == 200
+        ? List<Map<String, dynamic>>.from(jsonDecode(results[5].body))
+        : <Map<String, dynamic>>[];
+
+    // Charger les justifications des collaborateurs de l'org
+    List<Map<String, dynamic>> justifications = [];
+    if (employees.isNotEmpty) {
+      final ids = employees.map((e) => e['id'].toString()).join(',');
+      try {
+        final jResp = await http.get(
+          Uri.parse(
+            '$_supabaseUrl/rest/v1/pointage_justifications?employee_id=in.($ids)&select=*,pointage_employees(full_name,employee_matricule,phone)&order=created_at.desc&limit=100',
+          ),
+          headers: _headers,
+        );
+        if (jResp.statusCode == 200) {
+          justifications = List<Map<String, dynamic>>.from(jsonDecode(jResp.body));
+        }
+      } catch (_) {}
+    }
+
+    // Charger le barème Suspicions de Fraude 3 paliers
+    Map<String, dynamic> fraudSummary = {
+      'suspects': [],
+      'critical_count': 0,
+      'moderate_count': 0,
+      'total_events': 0,
+    };
+    try {
+      final fResp = await http
+          .get(Uri.parse('$_apiBaseUrl/api/fraud/summary?org_id=${Uri.encodeQueryComponent(orgId)}'))
+          .timeout(const Duration(seconds: 6));
+      if (fResp.statusCode == 200) {
+        final fJson = jsonDecode(fResp.body);
+        if (fJson is Map && fJson['success'] == true) {
+          fraudSummary = Map<String, dynamic>.from(fJson);
+        }
+      }
+    } catch (_) {}
+
+    return {
+      'org': org,
+      'sites': sites,
+      'employees': employees,
+      'schedules': schedules,
+      'logs': logs,
+      'justifications': justifications,
+      'auditLogs': auditLogs,
+      'fraudSummary': fraudSummary,
+    };
+  }
+
+  // ==================== AUDIT SHA-256 INVIOLABLE ====================
+
+  Future<void> recordAuditEvent({
+    required String orgId,
+    required String eventType,
+    String severity = 'INFO',
+    Map<String, dynamic>? details,
+  }) async {
+    try {
+      String prevHash = 'GENESIS';
+      final latestResp = await http.get(
+        Uri.parse('$_supabaseUrl/rest/v1/pointage_audit_logs?select=entry_hash&order=created_at.desc&limit=1'),
+        headers: _headers,
+      );
+      if (latestResp.statusCode == 200) {
+        final rows = jsonDecode(latestResp.body) as List<dynamic>;
+        if (rows.isNotEmpty) prevHash = rows.first['entry_hash']?.toString() ?? 'GENESIS';
+      }
+
+      final createdAt = DateTime.now().toUtc().toIso8601String();
+      final payload = {
+        'prev_hash': prevHash,
+        'org_id': orgId,
+        'event_type': eventType,
+        'severity': severity,
+        'details': details ?? {},
+        'created_at': createdAt,
+      };
+      final entryHash = sha256.convert(utf8.encode(jsonEncode(payload))).toString();
+
+      await http.post(
+        Uri.parse('$_supabaseUrl/rest/v1/pointage_audit_logs'),
+        headers: _headers,
+        body: jsonEncode({
+          'org_id': orgId,
+          'event_type': eventType,
+          'severity': severity,
+          'details': details ?? {},
+          'ip_address': 'Watillo Gérant APK',
+          'user_agent': 'Watillo Gérant Android',
+          'prev_hash': prevHash,
+          'entry_hash': entryHash,
+          'created_at': createdAt,
+        }),
+      );
+    } catch (e) {
+      debugPrint('Audit warning: $e');
+    }
+  }
+
+  // ==================== SITES & GÉOFENCING ====================
+
+  Future<Map<String, dynamic>> resolveMapsUrl(String inputUrl) async {
+    final resp = await http
+        .get(Uri.parse('$_apiBaseUrl/api/maps/resolve?url=${Uri.encodeQueryComponent(inputUrl)}'))
+        .timeout(const Duration(seconds: 8));
+    return Map<String, dynamic>.from(jsonDecode(resp.body));
+  }
+
+  Future<void> saveSite({
+    required String orgId,
+    String? siteId,
+    required String name,
+    required String city,
+    required double latitude,
+    required double longitude,
+    required int radiusMeters,
+    String? wifiSsid,
+    List<String>? wifiBssids,
+  }) async {
+    final body = {
+      'org_id': orgId,
+      'name': name.trim(),
+      'city': city.trim().isNotEmpty ? city.trim() : 'Principal',
+      'latitude': latitude,
+      'longitude': longitude,
+      'radius_meters': radiusMeters,
+      'wifi_ssid': (wifiSsid != null && wifiSsid.trim().isNotEmpty) ? wifiSsid.trim() : null,
+      'wifi_bssids': wifiBssids ?? [],
+      'is_active': true,
+    };
+
+    final resp = siteId != null
+        ? await http.patch(Uri.parse('$_supabaseUrl/rest/v1/pointage_establishments?id=eq.$siteId'), headers: _headers, body: jsonEncode(body))
+        : await http.post(Uri.parse('$_supabaseUrl/rest/v1/pointage_establishments'), headers: _headers, body: jsonEncode(body));
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur sauvegarde site (${resp.statusCode}) : ${resp.body}');
+    }
+    await recordAuditEvent(orgId: orgId, eventType: siteId != null ? 'SITE_UPDATED' : 'SITE_CREATED', details: {'name': name, 'radius_meters': radiusMeters});
+  }
+
+  Future<void> deleteSite(String orgId, String siteId, String siteName) async {
+    final resp = await http.patch(
+      Uri.parse('$_supabaseUrl/rest/v1/pointage_establishments?id=eq.$siteId'),
+      headers: _headers,
+      body: jsonEncode({'is_active': false}),
+    );
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur suppression site (${resp.statusCode})');
+    }
+    await recordAuditEvent(orgId: orgId, eventType: 'SITE_ARCHIVED', severity: 'WARNING', details: {'site_id': siteId, 'name': siteName});
+  }
+
+  // ==================== COLLABORATEURS & ENRÔLEMENT ====================
+
+  Future<void> saveEmployee({
+    required String orgId,
+    String? employeeId,
+    required String fullName,
+    String? phone,
+    required String role,
+    required String matricule,
+    String? establishmentId,
+    String? scheduleId,
+  }) async {
+    final token = 'PPRO-${100000 + (DateTime.now().microsecondsSinceEpoch % 900000)}';
+    final body = <String, dynamic>{
+      'org_id': orgId,
+      'full_name': fullName.trim(),
+      'phone': phone?.trim() ?? '',
+      'role': role.trim(),
+      'employee_matricule': matricule.trim(),
+      if (establishmentId != null && establishmentId.isNotEmpty) 'default_establishment_id': establishmentId,
+      if (scheduleId != null && scheduleId.isNotEmpty) 'schedule_id': scheduleId,
+      'is_active': true,
+      if (employeeId == null) 'enrollment_token': token,
+      if (employeeId == null) 'is_enrolled': false,
+    };
+
+    final resp = employeeId != null
+        ? await http.patch(Uri.parse('$_supabaseUrl/rest/v1/pointage_employees?id=eq.$employeeId'), headers: _headers, body: jsonEncode(body))
+        : await http.post(Uri.parse('$_supabaseUrl/rest/v1/pointage_employees'), headers: _headers, body: jsonEncode(body));
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur enregistrement salarié (${resp.statusCode}) : ${resp.body}');
+    }
+    await recordAuditEvent(orgId: orgId, eventType: employeeId != null ? 'EMPLOYEE_UPDATED' : 'EMPLOYEE_CREATED', details: {'full_name': fullName, 'matricule': matricule});
+  }
+
+  Future<int> bulkImportEmployees({
+    required String orgId,
+    required List<Map<String, dynamic>> rows,
+    String? establishmentId,
+    String? scheduleId,
+  }) async {
+    int count = 0;
+    for (final row in rows) {
+      final token = 'PPRO-${100000 + ((DateTime.now().microsecondsSinceEpoch + count * 97) % 900000)}';
+      final resp = await http.post(
+        Uri.parse('$_supabaseUrl/rest/v1/pointage_employees'),
+        headers: _headers,
+        body: jsonEncode({
+          'org_id': orgId,
+          'full_name': row['full_name'],
+          'employee_matricule': row['matricule'],
+          'phone': row['phone'] ?? '',
+          'role': row['role'] ?? 'Collaborateur',
+          if (establishmentId != null && establishmentId.isNotEmpty) 'default_establishment_id': establishmentId,
+          if (scheduleId != null && scheduleId.isNotEmpty) 'schedule_id': scheduleId,
+          'enrollment_token': token,
+          'is_enrolled': false,
+          'is_active': true,
+        }),
+      );
+      if (resp.statusCode >= 200 && resp.statusCode < 300) count++;
+    }
+    await recordAuditEvent(orgId: orgId, eventType: 'BULK_EMPLOYEES_IMPORTED', details: {'count': count});
+    return count;
+  }
+
+  Future<void> approvePendingEmployee(String orgId, String employeeId, String fullName) async {
+    final resp = await http.patch(
+      Uri.parse('$_supabaseUrl/rest/v1/pointage_employees?id=eq.$employeeId'),
+      headers: _headers,
+      body: jsonEncode({'is_enrolled': true, 'is_active': true}),
+    );
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur approbation (${resp.statusCode})');
+    }
+    await recordAuditEvent(orgId: orgId, eventType: 'ADMISSION_APPROVED', details: {'employee_id': employeeId, 'full_name': fullName});
+  }
+
+  Future<void> unbindDevice(String orgId, String employeeId, String fullName) async {
+    final resp = await http.patch(
+      Uri.parse('$_supabaseUrl/rest/v1/pointage_employees?id=eq.$employeeId'),
+      headers: _headers,
+      body: jsonEncode({'bound_device_id': null, 'device_model': null, 'is_enrolled': false}),
+    );
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur dissociation appareil (${resp.statusCode})');
+    }
+    await recordAuditEvent(orgId: orgId, eventType: 'DEVICE_UNBOUND', severity: 'WARNING', details: {'employee_id': employeeId, 'full_name': fullName});
+  }
+
+  Future<void> resetFaceQuota(String orgId, String employeeId, String fullName) async {
+    final resp = await http.patch(
+      Uri.parse('$_supabaseUrl/rest/v1/pointage_employees?id=eq.$employeeId'),
+      headers: _headers,
+      body: jsonEncode({'face_update_count': 0}),
+    );
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur réinitialisation Face ID (${resp.statusCode})');
+    }
+    await recordAuditEvent(orgId: orgId, eventType: 'FACE_QUOTA_RESET', details: {'employee_id': employeeId, 'full_name': fullName});
+  }
+
+  Future<void> archiveEmployee(String orgId, String employeeId, String fullName) async {
+    final resp = await http.patch(
+      Uri.parse('$_supabaseUrl/rest/v1/pointage_employees?id=eq.$employeeId'),
+      headers: _headers,
+      body: jsonEncode({'is_active': false, 'is_enrolled': false, 'bound_device_id': null}),
+    );
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur archivage salarié (${resp.statusCode})');
+    }
+    await recordAuditEvent(orgId: orgId, eventType: 'EMPLOYEE_ARCHIVED', severity: 'WARNING', details: {'employee_id': employeeId, 'full_name': fullName});
+  }
+
+  Future<void> reverseBindDevice({
+    required String orgId,
+    required String employeeId,
+    required String deviceId,
+    String? deviceModel,
+  }) async {
+    final resp = await http.patch(
+      Uri.parse('$_supabaseUrl/rest/v1/pointage_employees?id=eq.$employeeId'),
+      headers: _headers,
+      body: jsonEncode({
+        'bound_device_id': deviceId.trim(),
+        'device_model': (deviceModel != null && deviceModel.trim().isNotEmpty) ? deviceModel.trim() : 'Smartphone Enrôlé Caméra',
+        'is_enrolled': true,
+      }),
+    );
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur liaison QR inversée (${resp.statusCode})');
+    }
+    await recordAuditEvent(orgId: orgId, eventType: 'REVERSE_QR_BOUND', details: {'employee_id': employeeId, 'device_id': deviceId});
+  }
+
+  // ==================== COULOIRS HORAIRES ====================
+
+  Future<void> saveSchedule({
+    required String orgId,
+    String? scheduleId,
+    required String name,
+    required List<int> workingDays,
+    required String morningStart,
+    required String afternoonEnd,
+    String? lunchStart,
+    String? lunchEnd,
+    required int toleranceMinutes,
+  }) async {
+    final body = {
+      'org_id': orgId,
+      'name': name.trim(),
+      'working_days': workingDays,
+      'morning_start': morningStart,
+      'morning_end': lunchStart ?? '12:00',
+      'lunch_start': lunchStart,
+      'lunch_end': lunchEnd,
+      'afternoon_start': lunchEnd ?? '13:30',
+      'afternoon_end': afternoonEnd,
+      'tolerance_minutes': toleranceMinutes,
+      'is_active': true,
+    };
+
+    final resp = scheduleId != null
+        ? await http.patch(Uri.parse('$_supabaseUrl/rest/v1/pointage_schedules?id=eq.$scheduleId'), headers: _headers, body: jsonEncode(body))
+        : await http.post(Uri.parse('$_supabaseUrl/rest/v1/pointage_schedules'), headers: _headers, body: jsonEncode(body));
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur sauvegarde couloir (${resp.statusCode})');
+    }
+    await recordAuditEvent(orgId: orgId, eventType: scheduleId != null ? 'SCHEDULE_UPDATED' : 'SCHEDULE_CREATED', details: {'name': name});
+  }
+
+  Future<void> deleteSchedule(String orgId, String scheduleId, String name) async {
+    final resp = await http.patch(
+      Uri.parse('$_supabaseUrl/rest/v1/pointage_schedules?id=eq.$scheduleId'),
+      headers: _headers,
+      body: jsonEncode({'is_active': false}),
+    );
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur suppression couloir (${resp.statusCode})');
+    }
+    await recordAuditEvent(orgId: orgId, eventType: 'SCHEDULE_ARCHIVED', severity: 'WARNING', details: {'name': name});
+  }
+
+  // ==================== ARBITRAGE JUSTIFICATIONS ====================
+
+  Future<void> reviewJustification({
+    required String orgId,
+    required String justifId,
+    required String status, // 'APPROVED' | 'REJECTED'
+    required String reviewedBy,
+    String? notes,
+  }) async {
+    final resp = await http.patch(
+      Uri.parse('$_supabaseUrl/rest/v1/pointage_justifications?id=eq.$justifId'),
+      headers: _headers,
+      body: jsonEncode({
+        'status': status,
+        'reviewed_by': reviewedBy,
+        'review_notes': notes?.trim() ?? '',
+      }),
+    );
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur décision arbitrage (${resp.statusCode})');
+    }
+    await recordAuditEvent(orgId: orgId, eventType: 'JUSTIFICATION_$status', details: {'justif_id': justifId, 'reviewed_by': reviewedBy});
+  }
+
+  // ==================== BROADCAST PUSH & PARAMÈTRES ====================
+
+  Future<Map<String, dynamic>> sendBroadcastPush({
+    required String orgId,
+    required String message,
+    required String sender,
+  }) async {
+    final resp = await http
+        .post(
+          Uri.parse('$_apiBaseUrl/api/broadcast'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'org_id': orgId, 'message': message.trim(), 'sender': sender}),
+        )
+        .timeout(const Duration(seconds: 12));
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur envoi broadcast (${resp.statusCode})');
+    }
+    return Map<String, dynamic>.from(jsonDecode(resp.body));
+  }
+
+  Future<void> updateSecurityConfig({
+    required String orgId,
+    String? newName,
+    String? newOrgCode,
+    required Map<String, dynamic> securityConfig,
+    String auditEvent = 'ORG_SECURITY_UPDATED',
+  }) async {
+    final body = <String, dynamic>{'security_config': securityConfig};
+    if (newName != null && newName.trim().isNotEmpty) body['name'] = newName.trim();
+    if (newOrgCode != null && newOrgCode.trim().isNotEmpty) body['org_code'] = newOrgCode.trim().toUpperCase();
+
+    final resp = await http.patch(
+      Uri.parse('$_supabaseUrl/rest/v1/pointage_organizations?id=eq.$orgId'),
+      headers: _headers,
+      body: jsonEncode(body),
+    );
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur mise à jour organisation (${resp.statusCode})');
+    }
+    await recordAuditEvent(orgId: orgId, eventType: auditEvent, details: {'org_code': body['org_code']});
+  }
+
+  Future<String> downloadBackupJson(String orgId) async {
+    final resp = await http
+        .get(Uri.parse('$_apiBaseUrl/api/backup/export?org_id=${Uri.encodeQueryComponent(orgId)}'))
+        .timeout(const Duration(seconds: 20));
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('Erreur export sauvegarde (${resp.statusCode})');
+    }
+    return resp.body;
+  }
+}

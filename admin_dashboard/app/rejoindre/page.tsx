@@ -376,7 +376,7 @@ function RejoindreContent() {
               className="w-full group relative flex items-center justify-center gap-2.5 bg-[#1D4ED8] hover:bg-blue-700 active:scale-[0.98] text-white font-extrabold py-4 px-5 rounded-2xl shadow-lg shadow-blue-500/25 transition cursor-pointer text-sm"
             >
               <Smartphone className="w-5 h-5 group-hover:scale-110 transition-transform" />
-              <span>Ouvrir dans l&apos;Application PointagePro</span>
+              <span>Ouvrir dans l&apos;Application Watillo</span>
             </button>
 
             {deepLinkTriggered && !showInstallPrompt && (
@@ -392,25 +392,25 @@ function RejoindreContent() {
                   <span>L&apos;application ne s&apos;est pas ouverte ?</span>
                 </div>
                 <p className="text-[11px] text-amber-800 leading-snug">
-                  Installez d&apos;abord l&apos;application PointagePro via le bouton ci-dessous.
+                  Installez d&apos;abord l&apos;application Watillo via le bouton ci-dessous.
                 </p>
               </div>
             )}
 
             <a
-              href={APK_CDN_URL}
-              download="pointage-pro.apk"
+              href="/api/app/download"
+              download="watillo-employe.apk"
               className="w-full flex items-center justify-center gap-2.5 bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white font-bold py-3.5 px-5 rounded-2xl transition text-xs cursor-pointer shadow-sm"
             >
               <Download className="w-4 h-4 text-emerald-400" />
-              <span>Télécharger l&apos;App Android (.APK)</span>
+              <span>Télécharger l&apos;App Android Watillo (.APK)</span>
             </a>
           </div>
         </div>
       </main>
 
       <footer className="text-center py-3 text-xs text-slate-400 font-medium">
-        PointagePro • Plateforme Sécurisée de Présence par Satellite WGS84
+        Watillo • Plateforme Sécurisée de Présence par Satellite WGS84
       </footer>
     </div>
   );

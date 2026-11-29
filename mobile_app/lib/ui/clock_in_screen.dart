@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
@@ -10,6 +11,7 @@ import '../services/security_service.dart';
 import 'colleague_assistance_dialog.dart';
 import 'enrollment_screen.dart';
 import 'justification_modal.dart';
+import 'watillo_logo.dart';
 
 enum DayWorkState {
   notArrived,
@@ -38,14 +40,21 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
   bool _isLoading = false;
   int _pendingSyncCount = 0;
 
-  // Radar GPS dynamique
+  // Radar GPS & Wi-Fi dynamique
   double _distanceToSiteMeters = 18.0;
   bool _isInGeofence = true;
   bool _gpsReady = false;
+  String? _wifiBssid;
+  String? _localPhotoPath;
 
-  // State Machine
+  // Timeline 4 Temps & State Machine
   DayWorkState _workState = DayWorkState.notArrived;
-  String _stateSubtitle = "Non pointé aujourd'hui";
+  String _stateSubtitle = "Prêt pour votre arrivée";
+  String? _todayCheckIn;
+  String? _todayBreakStart;
+  String? _todayBreakEnd;
+  String? _todayCheckOut;
+  bool _hasCompletedBreakCycle = false;
   DateTime? _lastPunchActionTime;
 
   // Animation Radar Pulse
@@ -85,11 +94,19 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
     });
 
     _refreshDayFSM();
+    _loadLocalPhoto();
     _startLiveGpsTracking();
     _verifyDeviceLinkActive();
     _deviceBindingTimer = Timer.periodic(const Duration(seconds: 12), (_) {
       _verifyDeviceLinkActive();
     });
+  }
+
+  Future<void> _loadLocalPhoto() async {
+    final path = await _syncService.getLocalProfilePhotoPath(widget.session.id);
+    if (mounted && path != null) {
+      setState(() => _localPhotoPath = path);
+    }
   }
 
   Future<void> _verifyDeviceLinkActive() async {
@@ -180,6 +197,7 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
         siteLng,
       );
 
+      final bssid = await _securityService.getConnectedWifiBssid();
       if (mounted) {
         setState(() {
           // Lissage exponentiel (Moving Average) pour amortir la gigue des satellites
@@ -190,6 +208,7 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
           }
           _isInGeofence = _distanceToSiteMeters <= radius;
           _gpsReady = true;
+          _wifiBssid = bssid;
         });
       }
     } catch (e) {
@@ -230,9 +249,36 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
         setState(() {
           _workState = DayWorkState.notArrived;
           _stateSubtitle = "Prêt pour votre arrivée du matin";
+          _todayCheckIn = null;
+          _todayBreakStart = null;
+          _todayBreakEnd = null;
+          _todayCheckOut = null;
+          _hasCompletedBreakCycle = false;
         });
       }
       return;
+    }
+
+    String? ci;
+    String? bs;
+    String? be;
+    String? co;
+    for (final p in todayPunches.reversed) {
+      final hhmm = DateFormat('HH:mm').format(p.recordedAtUtc.toLocal());
+      switch (p.type) {
+        case PunchType.checkIn:
+          ci ??= hhmm;
+          break;
+        case PunchType.breakStart:
+          bs ??= hhmm;
+          break;
+        case PunchType.breakEnd:
+          be = hhmm;
+          break;
+        case PunchType.checkOut:
+          co = hhmm;
+          break;
+      }
     }
 
     final latest = todayPunches.first;
@@ -265,6 +311,11 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
       setState(() {
         _workState = newState;
         _stateSubtitle = newSubtitle;
+        _todayCheckIn = ci;
+        _todayBreakStart = bs;
+        _todayBreakEnd = be;
+        _todayCheckOut = co;
+        _hasCompletedBreakCycle = be != null;
       });
     }
   }
@@ -515,9 +566,21 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
 
   /// Exécution du pointage avec contrôles de sécurité réels
   Future<void> _triggerPunch(PunchType type) async {
-    // 1. Contrôle du géofencing
+    // 1. Contrôle du géofencing + remontée suspicion palier
     final maxRadius = widget.session.establishmentRadius ?? 120.0;
     if (!_isInGeofence && _distanceToSiteMeters > maxRadius) {
+      _syncService.reportFraudSuspicion(
+        orgId: widget.session.orgId,
+        orgCode: widget.session.orgCode,
+        employeeId: widget.session.id,
+        employeeName: widget.session.fullName,
+        reasonCode: 'OUT_OF_GEOFENCE_ATTEMPT',
+        details: {
+          'distance_meters': _distanceToSiteMeters.round(),
+          'max_radius_meters': maxRadius.round(),
+          'punch_type': type.name,
+        },
+      );
       _showOutOfZoneDialog();
       return;
     }
@@ -547,6 +610,21 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
       Position position = await _securityService.getCurrentSecurePosition();
       final device = await _securityService.getDeviceMetadata();
       String? currentBssid = await _securityService.getConnectedWifiBssid();
+
+      if (position.isMocked) {
+        _syncService.reportFraudSuspicion(
+          orgId: widget.session.orgId,
+          orgCode: widget.session.orgCode,
+          employeeId: widget.session.id,
+          employeeName: widget.session.fullName,
+          reasonCode: 'MOCK_GPS_DETECTED',
+          deviceId: device.deviceId,
+          details: {'punch_type': type.name, 'accuracy': position.accuracy},
+        );
+        _showSnackbar("Position GPS simulée (Fake GPS) détectée. Pointage bloqué et signalé.", isError: true);
+        setState(() => _isLoading = false);
+        return;
+      }
 
       // 5. Création du pointage
       PunchModel punch = PunchModel(
@@ -831,34 +909,137 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
   @override
   Widget build(BuildContext context) {
     final timeStr = DateFormat('HH:mm:ss').format(_currentTime);
-    final dateStr = DateFormat('EEEE d MMMM yyyy', 'fr_FR').format(_currentTime);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF4F7FD),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 100),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+      body: Column(
+        children: [
+          // 1. HEADER BLEU ROYAL UNIFIÉ WATILLO
+          _buildTopHeader(),
+
+          // 2. CORPS HARMONISÉ : CONTEXTE HAUT + CAPTEUR POUCE CENTRÉ EN BAS
+          Expanded(
+            child: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 108),
+              child: Column(
+                children: [
+                  _buildCompactClockAndZoneBanner(timeStr),
+                  const SizedBox(height: 12),
+                  _buildFourTimeTimelineCard(),
+                  const SizedBox(height: 10),
+                  _buildCompactShortcutsRow(),
+                  const SizedBox(height: 14),
+                  _buildBentoThumbPunchCard(),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopHeader() {
+    final hasPhoto = _localPhotoPath != null && File(_localPhotoPath!).existsSync();
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFF1D4ED8),
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          child: Row(
             children: [
-              // 1. Barre Supérieure : Profil, Titre, Notifications
-              _buildTopHeader(),
-
-              const SizedBox(height: 18),
-
-              // 2. Hero Card Bleu Royal Vibrant (Jauge circulaire + État du Shift)
-              _buildHeroCard(),
-
-              const SizedBox(height: 16),
-
-              // 3. Bento Grid Asymétrique (Action, Géofence Liquid, Horloge Sparkline, Dépannage, Planning)
-              _buildBentoGrid(timeStr, dateStr),
-
-              const SizedBox(height: 16),
-
-              // 4. Actions Secondaires (Clôture / Imprévu)
-              _buildSecondaryActionSection(),
+              // Avatar local (photo caméra live si capturée, sinon initiales)
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.3), width: 1.4),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12.5),
+                  child: hasPhoto
+                      ? Image.file(
+                          File(_localPhotoPath!),
+                          fit: BoxFit.cover,
+                          width: 40,
+                          height: 40,
+                        )
+                      : Center(
+                          child: Text(
+                            widget.session.initials,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w900,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            widget.session.fullName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w900,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF34D399),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      "${widget.session.orgName} • ${widget.session.matricule}",
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.85),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              InkWell(
+                onTap: _showNotificationsDialog,
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+                  ),
+                  child: const Icon(Icons.notifications_outlined, color: Colors.white, size: 19),
+                ),
+              ),
             ],
           ),
         ),
@@ -866,333 +1047,461 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
     );
   }
 
-  Widget _buildTopHeader() {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              "Vue Générale 👋",
-              style: TextStyle(
-                color: Color(0xFF0F172A),
-                fontSize: 22,
-                fontWeight: FontWeight.w900,
-                letterSpacing: -0.5,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Row(
-              children: [
-                Text(
-                  widget.session.fullName,
-                  style: const TextStyle(color: Color(0xFF64748B), fontSize: 12, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEFF6FF),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: const Color(0xFFBFDBFE)),
-                  ),
-                  child: Text(
-                    widget.session.matricule,
-                    style: const TextStyle(color: Color(0xFF2563EB), fontSize: 9, fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-        Row(
-          children: [
-            // Bouton Dépanner un collègue (Discret, rapide et directement accessible en en-tête)
-            InkWell(
-              onTap: () => ColleagueAssistanceDialog.show(context, widget.session),
-              borderRadius: BorderRadius.circular(14),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEFF6FF),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: const Color(0xFF2563EB).withValues(alpha: 0.18)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF2563EB).withValues(alpha: 0.08),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text("🤝", style: TextStyle(fontSize: 12)),
-                    SizedBox(width: 4),
-                    Text(
-                      "Dépanner",
-                      style: TextStyle(
-                        color: Color(0xFF2563EB),
-                        fontWeight: FontWeight.w800,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            // Bouton Notifications
-            InkWell(
-              onTap: _showNotificationsDialog,
-              borderRadius: BorderRadius.circular(20),
-              child: Container(
-                padding: const EdgeInsets.all(9),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(color: const Color(0xFF1E3A8A).withValues(alpha: 0.08), blurRadius: 10, offset: const Offset(0, 3)),
-                  ],
-                ),
-                child: const Icon(Icons.notifications_outlined, color: Color(0xFF2563EB), size: 18),
-              ),
-            ),
-            const SizedBox(width: 8),
-            // Avatar Collaborateur
-            Container(
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 2),
-                boxShadow: [
-                  BoxShadow(color: const Color(0xFF1E3A8A).withValues(alpha: 0.12), blurRadius: 12, offset: const Offset(0, 4)),
-                ],
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF2563EB), Color(0xFF38BDF8)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-              ),
-              child: CircleAvatar(
-                radius: 18,
-                backgroundColor: const Color(0xFF2563EB),
-                child: Text(
-                  widget.session.initials,
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
+  int _computeDayProgressPercent() {
+    switch (_workState) {
+      case DayWorkState.notArrived:
+        return 0;
+      case DayWorkState.working:
+        return _hasCompletedBreakCycle ? 75 : 50;
+      case DayWorkState.onBreak:
+        return 50;
+      case DayWorkState.completed:
+        return 100;
+    }
   }
 
-  Widget _buildHeroCard() {
-    double progressPercent = 0.0;
-    String heroTitle = "Prêt à démarrer ! 👋";
-    String heroSubtitle = "Shift : ${widget.session.morningStart} - ${widget.session.afternoonEnd}";
-
-    if (_workState == DayWorkState.working) {
-      heroTitle = "En poste • Bon travail ! ⚡";
-      heroSubtitle = _stateSubtitle;
-      progressPercent = 0.75;
-    } else if (_workState == DayWorkState.onBreak) {
-      heroTitle = "Pause repas en cours ☕";
-      heroSubtitle = _stateSubtitle;
-      progressPercent = 0.50;
-    } else if (_workState == DayWorkState.completed) {
-      heroTitle = "Journée terminée 🎉";
-      heroSubtitle = "Présence certifiée aujourd'hui";
-      progressPercent = 1.0;
-    }
-
-    final int percentInt = (progressPercent * 100).toInt();
-
+  Widget _buildCompactClockAndZoneBanner(String timeStr) {
+    final progressPct = _computeDayProgressPercent();
+    final hasWifi = _wifiBssid != null && _wifiBssid!.isNotEmpty;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: [Color(0xFF1D4ED8), Color(0xFF2563EB), Color(0xFF3B82F6)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(26),
+        borderRadius: BorderRadius.circular(24),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF2563EB).withValues(alpha: 0.38),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          // Jauge Circulaire en Anneau
-          SizedBox(
-            width: 68,
-            height: 68,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                SizedBox(
-                  width: 68,
-                  height: 68,
-                  child: CircularProgressIndicator(
-                    value: progressPercent > 0 ? progressPercent : 0.08,
-                    strokeWidth: 6.5,
-                    backgroundColor: Colors.white.withValues(alpha: 0.22),
-                    valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
-                    strokeCap: StrokeCap.round,
-                  ),
-                ),
-                Text(
-                  "$percentInt%",
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 14,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  heroTitle,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  heroSubtitle,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.88),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    _pendingSyncCount > 0
-                        ? "$_pendingSyncCount hors-ligne en attente 🔄"
-                        : "📍 ${widget.session.establishmentName}",
-                    style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBentoGrid(String timeStr, String dateStr) {
-    return Column(
-      children: [
-        // Ligne 1 : Horloge Satellite Sparkline & Réservoir Géofence
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: _buildBentoSparklineClockCard(timeStr)),
-            const SizedBox(width: 14),
-            Expanded(child: _buildBentoGeofenceCard()),
-          ],
-        ),
-        const SizedBox(height: 14),
-        // Ligne 2 : Planning en capsule pleine largeur
-        _buildBentoPlanningCard(),
-        const SizedBox(height: 16),
-        // Ligne 3 : ZONE DU POUCE (Thumb Zone) - Grand Bouton d'Action Héroïque de Pointage
-        _buildBentoThumbPunchCard(),
-      ],
-    );
-  }
-
-  Widget _buildBentoThumbPunchCard() {
-    String actionTitle;
-    String actionSubtitle;
-    String helperText;
-    IconData actionIcon;
-    List<Color> gradientColors;
-    PunchType punchType;
-
-    switch (_workState) {
-      case DayWorkState.notArrived:
-        actionTitle = "Pointer mon Arrivée";
-        actionSubtitle = "Prise de poste matinale";
-        helperText = "Appuyez pour démarrer votre shift";
-        actionIcon = Icons.login_rounded;
-        gradientColors = const [Color(0xFF10B981), Color(0xFF059669)];
-        punchType = PunchType.checkIn;
-        break;
-      case DayWorkState.working:
-        actionTitle = "Départ Pause Déjeuner";
-        actionSubtitle = "En poste • Arrivée enregistrée";
-        helperText = "Appuyez pour notifier votre pause";
-        actionIcon = Icons.free_breakfast_rounded;
-        gradientColors = const [Color(0xFF2563EB), Color(0xFF1D4ED8)];
-        punchType = PunchType.breakStart;
-        break;
-      case DayWorkState.onBreak:
-        actionTitle = "Reprise de Poste";
-        actionSubtitle = "En pause déjeuner actuellement";
-        helperText = "Appuyez pour reprendre votre service";
-        actionIcon = Icons.restart_alt_rounded;
-        gradientColors = const [Color(0xFF3B82F6), Color(0xFF2563EB)];
-        punchType = PunchType.breakEnd;
-        break;
-      case DayWorkState.completed:
-        actionTitle = "Journée Clôturée";
-        actionSubtitle = "Présence certifiée aujourd'hui";
-        helperText = "Appuyez pour rouvrir en cas d'erreur";
-        actionIcon = Icons.check_circle_rounded;
-        gradientColors = const [Color(0xFF64748B), Color(0xFF475569)];
-        punchType = PunchType.checkOut;
-        break;
-    }
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(26),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1E3A8A).withValues(alpha: 0.08),
-            blurRadius: 22,
+            color: const Color(0xFF2563EB).withValues(alpha: 0.28),
+            blurRadius: 18,
             offset: const Offset(0, 8),
           ),
         ],
       ),
       child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          // Bouton Circulaire Héroïque Pulsant dans la Zone du Pouce
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  "Horloge Satellite • ${widget.session.establishmentName}",
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFFDBEAFE),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  timeStr,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900,
+                    fontFamily: 'monospace',
+                    letterSpacing: -0.5,
+                  ),
+                ),
+                if (_pendingSyncCount > 0)
+                  Text(
+                    "$_pendingSyncCount hors-ligne en attente",
+                    style: const TextStyle(color: Color(0xFFFDE68A), fontSize: 10, fontWeight: FontWeight.w700),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: _isInGeofence
+                      ? const Color(0xFF10B981).withValues(alpha: 0.32)
+                      : const Color(0xFFF43F5E).withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.location_on_rounded, color: Colors.white, size: 12),
+                    const SizedBox(width: 4),
+                    Text(
+                      _isInGeofence
+                          ? "Zone OK (${_distanceToSiteMeters.round()}m)"
+                          : "Hors zone (${_distanceToSiteMeters.round()}m)",
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 5),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(hasWifi ? Icons.wifi_rounded : Icons.gps_fixed_rounded, color: Colors.white, size: 11),
+                    const SizedBox(width: 4),
+                    Text(
+                      "${hasWifi ? 'Wi-Fi OK' : 'GPS seul'} • $progressPct%",
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFourTimeTimelineCard() {
+    final slots = [
+      ('Arrivée', _todayCheckIn),
+      ('Pause', _todayBreakStart),
+      ('Reprise', _todayBreakEnd),
+      ('Départ', _todayCheckOut),
+    ];
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF1E3A8A).withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.schedule_rounded, color: Color(0xFF1D4ED8), size: 15),
+                  SizedBox(width: 6),
+                  Text(
+                    "Ma Journée en Direct (4 Temps)",
+                    style: TextStyle(
+                      color: Color(0xFF0F172A),
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                widget.session.isWorkingToday()
+                    ? "${widget.session.morningStart} - ${widget.session.afternoonEnd}"
+                    : "Repos programmé",
+                style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 10.5, fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          Row(
+            children: slots.map((slot) {
+              final hasVal = slot.$2 != null;
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                    decoration: BoxDecoration(
+                      color: hasVal ? const Color(0xFFECFDF5) : const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: hasVal ? const Color(0xFFA7F3D0) : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Text(
+                          slot.$1.toUpperCase(),
+                          style: TextStyle(
+                            color: hasVal ? const Color(0xFF047857) : const Color(0xFF94A3B8),
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          slot.$2 ?? '--:--',
+                          style: TextStyle(
+                            color: hasVal ? const Color(0xFF065F46) : const Color(0xFF94A3B8),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w900,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCompactShortcutsRow() {
+    return Row(
+      children: [
+        Expanded(
+          child: InkWell(
+            onTap: () => JustificationModal.show(context, employeeId: widget.session.id),
+            borderRadius: BorderRadius.circular(18),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFFBEB),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.assignment_late_outlined, color: Color(0xFFD97706), size: 16),
+                  ),
+                  const SizedBox(width: 9),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          "Justifier",
+                          style: TextStyle(color: Color(0xFF0F172A), fontSize: 11.5, fontWeight: FontWeight.w900),
+                        ),
+                        Text(
+                          "Retard / Absence",
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: Color(0xFF64748B), fontSize: 9.5, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: InkWell(
+            onTap: () => ColleagueAssistanceDialog.show(context, widget.session),
+            borderRadius: BorderRadius.circular(18),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.group_add_rounded, color: Color(0xFF1D4ED8), size: 16),
+                  ),
+                  const SizedBox(width: 9),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          "Aider Collègue",
+                          style: TextStyle(color: Color(0xFF0F172A), fontSize: 11.5, fontWeight: FontWeight.w900),
+                        ),
+                        Text(
+                          "Pointage assisté",
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: Color(0xFF64748B), fontSize: 9.5, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBentoThumbPunchCard() {
+    String badgeText;
+    String actionTitle;
+    String shortLabel;
+    Color badgeBg;
+    Color badgeBorder;
+    Color badgeFg;
+    PunchType punchType;
+
+    if (!_isInGeofence) {
+      badgeText = "RAPPROCHEZ-VOUS DU SITE";
+      badgeBg = const Color(0xFFFFF1F2);
+      badgeBorder = const Color(0xFFFECDD3);
+      badgeFg = const Color(0xFFBE123C);
+    } else if (_workState == DayWorkState.notArrived) {
+      badgeText = "PRÊT À DÉMARRER";
+      badgeBg = const Color(0xFFECFDF5);
+      badgeBorder = const Color(0xFFA7F3D0);
+      badgeFg = const Color(0xFF047857);
+    } else if (_workState == DayWorkState.working) {
+      badgeText = "EN POSTE ACTUELLEMENT";
+      badgeBg = const Color(0xFFEFF6FF);
+      badgeBorder = const Color(0xFFBFDBFE);
+      badgeFg = const Color(0xFF1D4ED8);
+    } else if (_workState == DayWorkState.onBreak) {
+      badgeText = "PAUSE DÉJEUNER EN COURS";
+      badgeBg = const Color(0xFFEEF2FF);
+      badgeBorder = const Color(0xFFC7D2FE);
+      badgeFg = const Color(0xFF4338CA);
+    } else {
+      badgeText = "JOURNÉE COMPLÉTÉE";
+      badgeBg = const Color(0xFFF1F5F9);
+      badgeBorder = const Color(0xFFCBD5E1);
+      badgeFg = const Color(0xFF334155);
+    }
+
+    switch (_workState) {
+      case DayWorkState.notArrived:
+        actionTitle = "Pointer mon Arrivée";
+        shortLabel = _isInGeofence ? "POINTER" : "HORS ZONE";
+        punchType = PunchType.checkIn;
+        break;
+      case DayWorkState.working:
+        if (_hasCompletedBreakCycle) {
+          actionTitle = "Pointer mon Départ (Sortie)";
+          shortLabel = _isInGeofence ? "SORTIE" : "HORS ZONE";
+          punchType = PunchType.checkOut;
+        } else {
+          actionTitle = "Départ Pause Déjeuner";
+          shortLabel = _isInGeofence ? "PAUSE" : "HORS ZONE";
+          punchType = PunchType.breakStart;
+        }
+        break;
+      case DayWorkState.onBreak:
+        actionTitle = "Reprise de Poste";
+        shortLabel = _isInGeofence ? "REPRISE" : "HORS ZONE";
+        punchType = PunchType.breakEnd;
+        break;
+      case DayWorkState.completed:
+        actionTitle = "Journée Clôturée";
+        shortLabel = "TERMINÉ";
+        punchType = PunchType.checkOut;
+        break;
+    }
+
+    final Color sensorBorder = !_isInGeofence
+        ? const Color(0xFFF43F5E)
+        : (_workState == DayWorkState.completed ? const Color(0xFF64748B) : const Color(0xFF1D4ED8));
+    final Color sensorTint = !_isInGeofence
+        ? const Color(0xFFF43F5E)
+        : (_workState == DayWorkState.completed ? const Color(0xFF64748B) : const Color(0xFF2563EB));
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(32),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF1D4ED8).withValues(alpha: 0.08),
+            blurRadius: 28,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            decoration: BoxDecoration(
+              color: badgeBg,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: badgeBorder),
+            ),
+            child: Text(
+              badgeText,
+              style: TextStyle(
+                color: badgeFg,
+                fontSize: 10,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 0.8,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            actionTitle,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Color(0xFF0F172A),
+              fontSize: 17,
+              fontWeight: FontWeight.w900,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            _stateSubtitle,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Color(0xFF64748B),
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // GRAND CAPTEUR EMPREINTE VIVANT BLEU ROYAL WATILLO (7 TRAITS)
           GestureDetector(
             onTap: _isLoading
                 ? null
@@ -1206,431 +1515,129 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
                   },
             child: AnimatedBuilder(
               animation: _pulseAnimation,
-              builder: (ctx, child) {
-                return Container(
-                  width: 66,
-                  height: 66,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      colors: gradientColors,
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: gradientColors.first.withValues(alpha: 0.38 * _pulseAnimation.value),
-                        blurRadius: 18 * _pulseAnimation.value,
-                        spreadRadius: 3 * _pulseAnimation.value,
+              builder: (ctx, _) {
+                final pulse = _pulseAnimation.value;
+                return SizedBox(
+                  width: 176,
+                  height: 176,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      // Onde radar externe respirante
+                      Container(
+                        width: 162 + (14 * pulse),
+                        height: 162 + (14 * pulse),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: sensorTint.withValues(alpha: 0.14 * (1.2 - pulse).clamp(0.2, 1.0)),
+                        ),
+                      ),
+                      // Anneau intermédiaire bleu clair
+                      Container(
+                        width: 152,
+                        height: 152,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: sensorTint.withValues(alpha: 0.12),
+                          border: Border.all(
+                            color: sensorTint.withValues(alpha: 0.45),
+                            width: 1.8,
+                          ),
+                        ),
+                      ),
+                      // Bouton tactile central Watillo 7 traits
+                      Container(
+                        width: 132,
+                        height: 132,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            colors: !_isInGeofence
+                                ? const [Color(0xFFFFF1F2), Color(0xFFFFE4E6)]
+                                : (_workState == DayWorkState.completed
+                                    ? const [Color(0xFFF1F5F9), Color(0xFFE2E8F0)]
+                                    : const [Color(0xFFEFF6FF), Color(0xFFDBEAFE), Color(0xFFBFDBFE)]),
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          border: Border.all(color: sensorBorder, width: 3.5),
+                          boxShadow: [
+                            BoxShadow(
+                              color: sensorTint.withValues(alpha: 0.28),
+                              blurRadius: 22,
+                              offset: const Offset(0, 8),
+                            ),
+                          ],
+                        ),
+                        child: Center(
+                          child: _isLoading
+                              ? CircularProgressIndicator(color: sensorBorder, strokeWidth: 3)
+                              : Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    WatilloLogoMark(
+                                      size: 64,
+                                      color: sensorBorder,
+                                      accentColor: !_isInGeofence
+                                          ? const Color(0xFFBE123C)
+                                          : const Color(0xFF10B981),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      shortLabel,
+                                      style: TextStyle(
+                                        color: sensorBorder,
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w900,
+                                        letterSpacing: 1.1,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                        ),
                       ),
                     ],
-                  ),
-                  child: Center(
-                    child: _isLoading
-                        ? const SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
-                          )
-                        : Icon(actionIcon, color: Colors.white, size: 28),
                   ),
                 );
               },
             ),
           ),
-          const SizedBox(width: 16),
-          // Libellé et description ergonomique
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: gradientColors.first.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        "POINTAGE AU POUCE",
-                        style: TextStyle(
-                          color: gradientColors.first,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 0.4,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  actionTitle,
-                  style: const TextStyle(
-                    color: Color(0xFF0F172A),
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  actionSubtitle,
-                  style: const TextStyle(
-                    color: Color(0xFF64748B),
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  helperText,
-                  style: TextStyle(
-                    color: gradientColors.first,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBentoGeofenceCard() {
-    final double maxDist = (widget.session.establishmentRadius ?? 120.0) * 1.5;
-    final double fillRatio = (1.0 - (_distanceToSiteMeters / maxDist)).clamp(0.15, 0.95);
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1E3A8A).withValues(alpha: 0.05),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
-          ),
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 4,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: const [
-              Text("📍", style: TextStyle(fontSize: 12)),
-              SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  "Périmètre",
-                  style: TextStyle(color: Color(0xFF0F172A), fontSize: 12, fontWeight: FontWeight.w800),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-          Text(
-            _isInGeofence ? "Zone autorisée" : "Hors zone",
+          const SizedBox(height: 10),
+          const Text(
+            "Posez votre pouce sur l'empreinte pour valider",
+            textAlign: TextAlign.center,
             style: TextStyle(
-              color: _isInGeofence ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-              fontSize: 10,
+              color: Color(0xFF64748B),
+              fontSize: 11,
               fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 10),
-          // Réservoir Liquide
-          Container(
-            height: 94,
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: const Color(0xFFEFF6FF),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            alignment: Alignment.bottomCenter,
-            child: FractionallySizedBox(
-              heightFactor: fillRatio,
-              widthFactor: 1.0,
+
+          if (_workState == DayWorkState.working && !_hasCompletedBreakCycle) ...[
+            const SizedBox(height: 12),
+            InkWell(
+              onTap: _isLoading ? null : () => _handlePunchWithGuardrails(PunchType.checkOut),
+              borderRadius: BorderRadius.circular(20),
               child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF38BDF8), Color(0xFF2563EB)],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                  ),
-                  borderRadius: BorderRadius.vertical(
-                    top: const Radius.circular(14),
-                    bottom: Radius.circular(fillRatio >= 0.95 ? 18 : 18),
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF2563EB).withValues(alpha: 0.25),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        "${_distanceToSiteMeters.toInt()}m",
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      Text(
-                        _isInGeofence ? "Validé" : "Trop loin",
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 9,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBentoSparklineClockCard(String timeStr) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1E3A8A).withValues(alpha: 0.05),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
-          ),
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 4,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: const [
-              Text("🛰️", style: TextStyle(fontSize: 12)),
-              SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  "Satellite UTC",
-                  style: TextStyle(color: Color(0xFF0F172A), fontSize: 12, fontWeight: FontWeight.w800),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            height: 38,
-            width: double.infinity,
-            child: CustomPaint(
-              painter: _SparklinePainter(color: const Color(0xFF2563EB)),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Text(
-                timeStr,
-                style: const TextStyle(
-                  color: Color(0xFF0F172A),
-                  fontSize: 16,
-                  fontWeight: FontWeight.w900,
-                  fontFamily: 'monospace',
-                ),
-              ),
-              const SizedBox(width: 3),
-              const Text(
-                "UTC",
-                style: TextStyle(
-                  color: Color(0xFF64748B),
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildBentoPlanningCard() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1E3A8A).withValues(alpha: 0.05),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
-          ),
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 4,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  const Text("📅", style: TextStyle(fontSize: 12)),
-                  const SizedBox(width: 6),
-                  Text(
-                    widget.session.isWorkingToday()
-                        ? "Planning : ${widget.session.morningStart} - ${widget.session.afternoonEnd}"
-                        : "Planning : Repos programmé",
-                    style: const TextStyle(
-                      color: Color(0xFF0F172A),
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFECFDF5),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFA7F3D0)),
+                  color: const Color(0xFFFFF1F2),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFFFECDD3)),
                 ),
                 child: const Text(
-                  "Conforme",
-                  style: TextStyle(color: Color(0xFF059669), fontSize: 10, fontWeight: FontWeight.bold),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: Container(
-              height: 10,
-              width: double.infinity,
-              color: const Color(0xFFF1F5F9),
-              child: FractionallySizedBox(
-                alignment: Alignment.centerLeft,
-                widthFactor: _workState == DayWorkState.completed ? 1.0 : (_workState == DayWorkState.working ? 0.65 : 0.08),
-                child: Container(
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [Color(0xFF3B82F6), Color(0xFF2563EB)],
-                    ),
+                  "Clôturer ma journée (Sortie définitive)",
+                  style: TextStyle(
+                    color: Color(0xFFBE123C),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
             ),
-          ),
+          ],
         ],
       ),
-    );
-  }
-
-  Widget _buildSecondaryActionSection() {
-    return Column(
-      children: [
-        if (_workState == DayWorkState.working) ...[
-          OutlinedButton.icon(
-            onPressed: _isLoading ? null : () => _handlePunchWithGuardrails(PunchType.checkOut),
-            icon: const Icon(Icons.logout_rounded, color: Color(0xFFE11D48), size: 18),
-            label: const Text(
-              "Clôturer définitivement ma journée",
-              style: TextStyle(color: Color(0xFFE11D48), fontWeight: FontWeight.w800, fontSize: 13),
-            ),
-            style: OutlinedButton.styleFrom(
-              side: const BorderSide(color: Color(0xFFFECDD3), width: 1.5),
-              backgroundColor: const Color(0xFFFFF1F2),
-              minimumSize: const Size(double.infinity, 48),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
-        InkWell(
-          onTap: () => JustificationModal.show(context, employeeId: widget.session.id),
-          borderRadius: BorderRadius.circular(20),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF1E3A8A).withValues(alpha: 0.05),
-                  blurRadius: 16,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFEF3C7),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(Icons.assignment_late_outlined, color: Color(0xFFD97706), size: 18),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Text(
-                        "Signaler un retard ou imprévu",
-                        style: TextStyle(color: Color(0xFF0F172A), fontSize: 13, fontWeight: FontWeight.w800),
-                      ),
-                      Text(
-                        "Transmettez votre motif au responsable",
-                        style: TextStyle(color: Color(0xFF64748B), fontSize: 11),
-                      ),
-                    ],
-                  ),
-                ),
-                const Icon(Icons.chevron_right, color: Color(0xFF94A3B8), size: 20),
-              ],
-            ),
-          ),
-        ),
-      ],
     );
   }
 
@@ -1761,35 +1768,4 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
       ),
     );
   }
-}
-
-class _SparklinePainter extends CustomPainter {
-  final Color color;
-  _SparklinePainter({required this.color});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 2.5
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    final path = Path();
-    path.moveTo(0, size.height * 0.6);
-    path.lineTo(size.width * 0.2, size.height * 0.6);
-    path.lineTo(size.width * 0.32, size.height * 0.15);
-    path.lineTo(size.width * 0.44, size.height * 0.85);
-    path.lineTo(size.width * 0.54, size.height * 0.35);
-    path.lineTo(size.width * 0.66, size.height * 0.7);
-    path.lineTo(size.width * 0.78, size.height * 0.45);
-    path.lineTo(size.width * 0.88, size.height * 0.6);
-    path.lineTo(size.width, size.height * 0.55);
-
-    canvas.drawPath(path, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

@@ -1,7 +1,7 @@
 {
-  "name": "PointagePro Enterprise • Espace Dirigeant",
-  "short_name": "PointagePro",
-  "description": "Portail SaaS Multi-Entreprises de Gestion des Pointages et Géofencing",
+  "name": "Watillo Enterprise • Espace Dirigeant",
+  "short_name": "Watillo",
+  "description": "Portail SaaS Multi-Entreprises Watillo de Gestion des Pointages, Biométrie et Géofencing",
   "start_url": "/dashboard",
   "scope": "/",
   "display": "standalone",
@@ -10,13 +10,13 @@
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/barouba-group-logo.png",
+      "src": "/watillo-gerant-icon.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "/barouba-group-logo.png",
+      "src": "/watillo-gerant-icon.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"

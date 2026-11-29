@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { RealQrCode } from '@/components/real-qr-code';
+import { WatilloLogo } from '@/components/watillo-logo';
 import { downloadQrCodePng, downloadA4EnrollmentPosterPdf } from '@/lib/qr-poster-export';
 import * as XLSX from 'xlsx';
 import {
@@ -288,6 +289,14 @@ export default function MaquetteGerantPage() {
   // Politique d'admission & Kit Enrôlement Flash
   const [orgAdmissionPolicy, setOrgAdmissionPolicy] = useState<'STRICT' | 'MODERATE' | 'OPEN'>('STRICT');
   const [copiedFlashUrl, setCopiedFlashUrl] = useState(false);
+
+  // Suspicions de Fraude 3 paliers (/api/fraud/summary)
+  const [fraudSummary, setFraudSummary] = useState<{
+    suspects: any[];
+    critical_count: number;
+    moderate_count: number;
+    total_events: number;
+  }>({ suspects: [], critical_count: 0, moderate_count: 0, total_events: 0 });
   const [lastCodeRegenAt, setLastCodeRegenAt] = useState<string | null>(null);
   const [showRegenCodeConfirm, setShowRegenCodeConfirm] = useState(false);
   const [downloadingPosterMode, setDownloadingPosterMode] = useState<'png' | 'pdf' | null>(null);
@@ -497,6 +506,19 @@ export default function MaquetteGerantPage() {
         setOrgId(orgData.id);
         setOrgName(orgData.name);
         setOrgCode(orgData.org_code);
+        fetch(`/api/fraud/summary?org_id=${encodeURIComponent(orgData.id)}`)
+          .then((r) => r.json())
+          .then((d) => {
+            if (d?.success) {
+              setFraudSummary({
+                suspects: d.suspects || [],
+                critical_count: d.critical_count || 0,
+                moderate_count: d.moderate_count || 0,
+                total_events: d.total_events || 0,
+              });
+            }
+          })
+          .catch(() => {});
         const savedLogo = orgData.security_config?.org_logo || (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_logo') : null);
         if (savedLogo) setOrgLogo(savedLogo);
         if (orgData.security_config && typeof orgData.security_config === 'object') {
@@ -2759,13 +2781,13 @@ export default function MaquetteGerantPage() {
       <header className={`border-b border-slate-800 bg-slate-950/90 text-white px-4 py-2.5 sticky top-0 z-50 ${isMobileScreen ? 'hidden' : 'block'}`}>
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-2xl bg-[#1D4ED8] flex items-center justify-center text-white shadow-md shadow-blue-500/20 font-black">
-              <Smartphone className="w-4 h-4" />
+            <div className="w-9 h-9 rounded-2xl bg-[#0F172A] border border-amber-400/40 flex items-center justify-center text-white shadow-md shadow-amber-500/15 font-black">
+              <WatilloLogo className="w-6 h-6" color="#FFFFFF" accentColor="#FBBF24" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="font-extrabold text-sm text-white tracking-tight">
-                  PointagePro Dirigeant • Application Mobile Gérant
+                  Watillo Gérant • Application Mobile Dirigeant
                 </h1>
                 <span className="text-[10px] uppercase font-black px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                   Parité Web 100%
@@ -2930,7 +2952,7 @@ export default function MaquetteGerantPage() {
                     <span className="font-extrabold text-xs text-slate-900 leading-tight truncate max-w-[130px]">{orgName}</span>
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
                   </div>
-                  <span className="text-[10px] font-bold text-blue-600 block">Espace Dirigeant</span>
+                  <span className="text-[10px] font-bold text-blue-600 block">Watillo Gérant • Dirigeant</span>
                 </div>
               </div>
             </div>
@@ -3187,6 +3209,30 @@ export default function MaquetteGerantPage() {
             {/* ===================== ONGLET 1 : COCKPIT GÉRANT ===================== */}
             {activeTab === 'cockpit' && (
               <div className="space-y-4 animate-fadeIn">
+
+                {/* Carte Suspicions de Fraude (Barème 3 Paliers 30j) si alertes */}
+                {fraudSummary.total_events > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSecurityDrawer(true)}
+                    className="w-full text-left p-3 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 shadow-2xs cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                        <ShieldCheck className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-black text-rose-900 block">
+                          Suspicions Anti-Fraude ({fraudSummary.total_events} sur 30j)
+                        </span>
+                        <span className="text-[10px] text-rose-700 truncate block">
+                          {fraudSummary.critical_count} critique(s) • {fraudSummary.moderate_count} modéré(s)
+                        </span>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-rose-500 shrink-0" />
+                  </button>
+                )}
 
                 {/* Carte Hero Bleue Unie Sans Dégradé */}
                 <div className="bg-[#1D4ED8] border-2 border-[#60A5FA]/70 rounded-3xl p-4 shadow-[0_10px_28px_rgba(29,78,216,0.3)] relative overflow-hidden text-white">
@@ -5889,6 +5935,50 @@ export default function MaquetteGerantPage() {
                   <Radio className="w-3.5 h-3.5" />
                   <span>Consulter le Journal d&apos;Audit Inviolable</span>
                 </button>
+
+                {/* SECTION SUSPICIONS DE FRAUDE — BARÈME 3 PALIERS (30 JOURS) */}
+                <div className="pt-2 border-t border-slate-100 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-extrabold text-[11px] text-slate-900 uppercase tracking-wide">
+                      Suspicions de Fraude (3 Paliers • 30j)
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                      {fraudSummary.suspects.length} profil(s)
+                    </span>
+                  </div>
+                  {fraudSummary.suspects.length === 0 ? (
+                    <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 font-semibold">
+                      Aucune suspicion détectée sur les 30 derniers jours.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                      {fraudSummary.suspects.slice(0, 6).map((s: any) => (
+                        <div
+                          key={s.employee_id}
+                          className="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-extrabold text-slate-900 block truncate">{s.employee_name}</span>
+                            <span className="text-[10px] text-slate-500 block">
+                              {s.occurrences} incident(s) • Score {s.total_score} pts • {s.last_reason}
+                            </span>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[9px] font-black shrink-0 ${
+                              s.tier === 'CRITICAL'
+                                ? 'bg-rose-600 text-white'
+                                : s.tier === 'MODERATE'
+                                  ? 'bg-amber-500 text-white'
+                                  : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {s.tier === 'CRITICAL' ? 'CRITIQUE' : s.tier === 'MODERATE' ? 'MODÉRÉ' : 'FAIBLE'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}

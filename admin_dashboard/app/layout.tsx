@@ -9,13 +9,13 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: 'PointagePro Enterprise - Portail Gérant Multi-Entreprises',
-  description: 'Plateforme cloud de gestion intelligente des pointages, géofencing et assiduité en temps réel.',
+  title: 'Watillo Enterprise - Portail Gérant Multi-Entreprises',
+  description: 'Plateforme cloud Watillo de gestion intelligente des pointages, géofencing et assiduité en temps réel.',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'Pointage Gérant',
+    title: 'Watillo Gérant',
   },
 };
 
@@ -35,7 +35,7 @@ export default function RootLayout({
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-        <link rel="apple-touch-icon" href="/barouba-group-logo.png" />
+        <link rel="apple-touch-icon" href="/watillo-gerant-icon.png" />
       </head>
       <body>
         {children}
