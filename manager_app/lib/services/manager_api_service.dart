@@ -538,6 +538,10 @@ class ManagerApiService {
   }) async {
     int count = 0;
     for (final row in rows) {
+      final rowSiteId = (row['establishment_id']?.toString() ?? '').trim();
+      final rowSchedId = (row['schedule_id']?.toString() ?? '').trim();
+      final effectiveSiteId = rowSiteId.isNotEmpty ? rowSiteId : (establishmentId ?? '').trim();
+      final effectiveSchedId = rowSchedId.isNotEmpty ? rowSchedId : (scheduleId ?? '').trim();
       final token = 'PPRO-${100000 + ((DateTime.now().microsecondsSinceEpoch + count * 97) % 900000)}';
       final resp = await http.post(
         Uri.parse('$_supabaseUrl/rest/v1/pointage_employees'),
@@ -548,8 +552,8 @@ class ManagerApiService {
           'employee_matricule': row['matricule'],
           'phone': row['phone'] ?? '',
           'role': row['role'] ?? 'Collaborateur',
-          if (establishmentId != null && establishmentId.isNotEmpty) 'default_establishment_id': establishmentId,
-          if (scheduleId != null && scheduleId.isNotEmpty) 'schedule_id': scheduleId,
+          if (effectiveSiteId.isNotEmpty) 'default_establishment_id': effectiveSiteId,
+          if (effectiveSchedId.isNotEmpty) 'schedule_id': effectiveSchedId,
           'enrollment_token': token,
           'is_enrolled': false,
           'is_active': true,
@@ -559,6 +563,53 @@ class ManagerApiService {
     }
     await recordAuditEvent(orgId: orgId, eventType: 'BULK_EMPLOYEES_IMPORTED', details: {'count': count});
     return count;
+  }
+
+  /// Affecte un lot de collaborateurs à un site et/ou un couloir horaire en masse.
+  Future<int> assignEmployeesBulk({
+    required String orgId,
+    required List<String> employeeIds,
+    String? establishmentId,
+    String? scheduleId,
+  }) async {
+    final ids = employeeIds.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
+    if (ids.isEmpty) return 0;
+
+    final patchBody = <String, dynamic>{};
+    if (establishmentId != null && establishmentId.trim().isNotEmpty) {
+      patchBody['default_establishment_id'] = establishmentId.trim();
+    }
+    if (scheduleId != null && scheduleId.trim().isNotEmpty) {
+      patchBody['schedule_id'] = scheduleId.trim();
+    }
+    if (patchBody.isEmpty) return 0;
+
+    int updated = 0;
+    const chunkSize = 80;
+    for (int i = 0; i < ids.length; i += chunkSize) {
+      final chunk = ids.sublist(i, i + chunkSize > ids.length ? ids.length : i + chunkSize);
+      final inFilter = chunk.join(',');
+      final resp = await http.patch(
+        Uri.parse('$_supabaseUrl/rest/v1/pointage_employees?org_id=eq.$orgId&id=in.($inFilter)'),
+        headers: _headers,
+        body: jsonEncode(patchBody),
+      );
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw Exception('Erreur affectation en masse (${resp.statusCode})');
+      }
+      updated += chunk.length;
+    }
+
+    await recordAuditEvent(
+      orgId: orgId,
+      eventType: 'EMPLOYEES_BULK_ASSIGNED',
+      details: {
+        'count': updated,
+        if (establishmentId != null) 'establishment_id': establishmentId,
+        if (scheduleId != null) 'schedule_id': scheduleId,
+      },
+    );
+    return updated;
   }
 
   Future<void> approvePendingEmployee(String orgId, String employeeId, String fullName) async {
@@ -768,13 +819,18 @@ class ManagerApiService {
     required String orgId,
     required String message,
     required String sender,
+    String targetMode = 'ALL', // 'ALL' | 'SITES' | 'CUSTOM'
+    List<String> targetSiteIds = const [],
+    List<String> targetEmployeeIds = const [],
+    List<String> excludedEmployeeIds = const [],
+    String? targetSummary,
   }) async {
     final cleanMsg = message.trim();
     if (cleanMsg.isEmpty) {
       throw Exception('Veuillez saisir un message avant de diffuser.');
     }
 
-    // 1. Tenter l'API Backend Vercel (qui envoie le FCM Push + écrit Supabase)
+    // 1. Tenter l'API Backend Vercel (qui envoie le FCM Push segmenté + écrit Supabase)
     try {
       final resp = await http
           .post(
@@ -785,6 +841,11 @@ class ManagerApiService {
               'message': cleanMsg,
               'sender': sender,
               'urgent': true,
+              'target_mode': targetMode,
+              'target_site_ids': targetSiteIds,
+              'target_employee_ids': targetEmployeeIds,
+              'excluded_employee_ids': excludedEmployeeIds,
+              if (targetSummary != null) 'target_summary': targetSummary,
             }),
           )
           .timeout(const Duration(seconds: 8));
@@ -798,7 +859,35 @@ class ManagerApiService {
       // Fallback automatique Supabase si Vercel /api/broadcast renvoie 404 ou hors-ligne
     }
 
-    // 2. Fallback direct Supabase REST (garantit la diffusion immédiate sur tous les téléphones)
+    // 2. Fallback direct Supabase REST avec calcul exact des destinataires ciblés
+    List<String>? resolvedTargetIds;
+    if (targetMode == 'SITES' || (targetMode == 'CUSTOM') || excludedEmployeeIds.isNotEmpty) {
+      if (targetMode == 'CUSTOM' && targetEmployeeIds.isNotEmpty) {
+        resolvedTargetIds = targetEmployeeIds.where((id) => !excludedEmployeeIds.contains(id)).toList();
+      } else {
+        final empResp = await http
+            .get(
+              Uri.parse('$_supabaseUrl/rest/v1/pointage_employees?org_id=eq.$orgId&is_active=eq.true&select=id,default_establishment_id'),
+              headers: _headers,
+            )
+            .timeout(const Duration(seconds: 8));
+        if (empResp.statusCode == 200) {
+          final empRows = jsonDecode(empResp.body) as List<dynamic>;
+          resolvedTargetIds = empRows
+              .where((e) {
+                final id = e['id']?.toString() ?? '';
+                if (excludedEmployeeIds.contains(id)) return false;
+                if (targetMode == 'SITES') {
+                  return targetSiteIds.contains(e['default_establishment_id']?.toString() ?? '');
+                }
+                return targetEmployeeIds.isEmpty || targetEmployeeIds.contains(id);
+              })
+              .map((e) => e['id'].toString())
+              .toList();
+        }
+      }
+    }
+
     final orgResp = await http
         .get(
           Uri.parse('$_supabaseUrl/rest/v1/pointage_organizations?id=eq.$orgId&select=id,security_config&limit=1'),
@@ -825,6 +914,10 @@ class ManagerApiService {
       'sender': sender,
       'sent_at': nowIso,
       'urgent': true,
+      'target_mode': targetMode,
+      'target_employee_ids': resolvedTargetIds,
+      'target_summary': targetSummary ??
+          (resolvedTargetIds == null ? 'Toute l\'équipe' : '${resolvedTargetIds.length} collaborateur(s) ciblé(s)'),
     };
 
     final nextConfig = {
@@ -848,7 +941,12 @@ class ManagerApiService {
       orgId: orgId,
       eventType: 'EMERGENCY_BROADCAST_SENT',
       severity: 'WARNING',
-      details: {'broadcast_id': announcement['id'], 'message_preview': cleanMsg},
+      details: {
+        'broadcast_id': announcement['id'],
+        'message_preview': cleanMsg,
+        'target_mode': targetMode,
+        'target_summary': announcement['target_summary'],
+      },
     );
 
     return {
@@ -857,6 +955,67 @@ class ManagerApiService {
       'fcm_sent': false,
       'broadcast': announcement,
     };
+  }
+
+  /// Sauvegarde la liste des Missions & Activités Terrain et envoie les convocations FCM ciblées.
+  Future<void> saveMissionsAndNotify({
+    required String orgId,
+    required Map<String, dynamic> securityConfig,
+    required List<Map<String, dynamic>> missions,
+    Map<String, dynamic>? notifyMission,
+    required String managerName,
+    String auditEvent = 'MISSION_SAVED',
+  }) async {
+    await updateSecurityConfig(
+      orgId: orgId,
+      securityConfig: {
+        ...securityConfig,
+        'missions': missions,
+      },
+      auditEvent: auditEvent,
+    );
+
+    if (notifyMission != null) {
+      bool backendNotified = false;
+      try {
+        final resp = await http
+            .post(
+              Uri.parse('$_apiBaseUrl/api/missions/notify'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'org_id': orgId,
+                'mission_id': notifyMission['id'],
+                'title': notifyMission['title'],
+                'site_name': notifyMission['site_name'],
+                'start_date': notifyMission['start_date'],
+                'end_date': notifyMission['end_date'],
+                'morning_start': notifyMission['morning_start'],
+                'assign_all': notifyMission['assign_all'] == true,
+                'employee_ids': notifyMission['employee_ids'] ?? [],
+                'sender': managerName,
+              }),
+            )
+            .timeout(const Duration(seconds: 8));
+        backendNotified = resp.statusCode >= 200 && resp.statusCode < 300;
+      } catch (_) {}
+
+      if (!backendNotified) {
+        final empIds = List<String>.from(
+          (notifyMission['employee_ids'] as List<dynamic>? ?? []).map((e) => e.toString()),
+        );
+        await sendBroadcastPush(
+          orgId: orgId,
+          sender: managerName,
+          message:
+              'Convocation Mission « ${notifyMission['title']} » : rendez-vous à ${notifyMission['site_name']} du ${notifyMission['start_date']} au ${notifyMission['end_date']} à ${notifyMission['morning_start']}.',
+          targetMode: notifyMission['assign_all'] == true ? 'ALL' : 'CUSTOM',
+          targetEmployeeIds: empIds,
+          targetSummary: notifyMission['assign_all'] == true
+              ? 'Mission (Toute l\'entreprise)'
+              : 'Mission (${empIds.length} convoqué(s))',
+        );
+      }
+    }
   }
 
   Future<void> updateSecurityConfig({

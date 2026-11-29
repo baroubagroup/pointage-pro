@@ -115,6 +115,51 @@ export function getManagerFcmTopic(orgId: string): string {
   return `watillo_manager_${clean}`;
 }
 
+export function getEmployeeFcmTopic(empId: string): string {
+  const clean = empId.trim().replace(/[^a-zA-Z0-9-_.~%]/g, '_');
+  return `emp_${clean}`;
+}
+
+export async function sendFcmToEmployeeIds(params: {
+  orgId: string;
+  employeeIds: string[];
+  title: string;
+  body: string;
+  data?: Record<string, string>;
+}): Promise<{ sentCount: number; totalTargets: number; reason?: string }> {
+  const uniqueIds = Array.from(new Set(params.employeeIds.map((e) => e.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    return { sentCount: 0, totalTargets: 0, reason: 'Aucun destinataire ciblé' };
+  }
+  const sa = loadServiceAccount();
+  if (!sa) {
+    return {
+      sentCount: 0,
+      totalTargets: uniqueIds.length,
+      reason: 'FIREBASE_SERVICE_ACCOUNT_JSON absent côté serveur',
+    };
+  }
+
+  let sentCount = 0;
+  const chunkSize = 20;
+  for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+    const chunk = uniqueIds.slice(i, i + chunkSize);
+    const results = await Promise.all(
+      chunk.map((empId) =>
+        sendFcmTopicNotification({
+          orgId: params.orgId,
+          topicOverride: getEmployeeFcmTopic(empId),
+          title: params.title,
+          body: params.body,
+          data: params.data,
+        })
+      )
+    );
+    sentCount += results.filter((r) => r.sent).length;
+  }
+  return { sentCount, totalTargets: uniqueIds.length };
+}
+
 export async function sendFcmTopicNotification(params: {
   orgId: string;
   title: string;

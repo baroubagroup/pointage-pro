@@ -188,10 +188,10 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
     try {
       Position pos = await _securityService.getCurrentSecurePosition();
       
-      // Coordonnées du site d'affectation
-      final double siteLat = widget.session.establishmentLat ?? 11.24700;
-      final double siteLng = widget.session.establishmentLng ?? -4.29180;
-      final double radius = widget.session.establishmentRadius ?? 120.0;
+      // Coordonnées cibles (Mission ponctuelle du jour si active, sinon site permanent)
+      final double siteLat = widget.session.effectiveLatToday;
+      final double siteLng = widget.session.effectiveLngToday;
+      final double radius = widget.session.effectiveRadiusToday;
 
       double dist = Geolocator.distanceBetween(
         pos.latitude,
@@ -218,7 +218,7 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
       // Conserver la dernière mesure connue en cas d'atténuation du signal GPS en intérieur
       if (mounted) {
         setState(() {
-          _isInGeofence = _distanceToSiteMeters <= (widget.session.establishmentRadius ?? 120.0);
+          _isInGeofence = _distanceToSiteMeters <= widget.session.effectiveRadiusToday;
           _gpsReady = true;
         });
       }
@@ -593,7 +593,7 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
   /// Exécution du pointage avec contrôles de sécurité réels
   Future<void> _triggerPunch(PunchType type) async {
     // 1. Contrôle du géofencing + remontée suspicion palier
-    final maxRadius = widget.session.establishmentRadius ?? 120.0;
+    final maxRadius = widget.session.effectiveRadiusToday;
     if (!_isInGeofence && _distanceToSiteMeters > maxRadius) {
       _syncService.reportFraudSuspicion(
         orgId: widget.session.orgId,
@@ -690,7 +690,14 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
       bool isLate = false;
       int lateMin = 0;
       bool isLateCheckoutSuspicion = false;
-      final List<String> flags = ["GPS_CONFIRMED", "HORLOGE_UTC_OK", "FSM_STRICT"];
+      final activeMission = widget.session.activeMissionForDate(now);
+      final List<String> flags = [
+        "GPS_CONFIRMED",
+        "HORLOGE_UTC_OK",
+        "FSM_STRICT",
+        if (activeMission != null && activeMission['id'] != null) "MISSION_${activeMission['id']}",
+        if (activeMission != null && activeMission['title'] != null) "MISSION_NAME:${activeMission['title']}",
+      ];
 
       if (type == PunchType.checkIn && eff.isWorkingDay && !eff.isDepartureOnly) {
         final limitMinutes = startMinutes + eff.toleranceMinutes;
@@ -1040,6 +1047,10 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
               child: Column(
                 children: [
                   _buildCompactClockAndZoneBanner(timeStr),
+                  if (widget.session.activeMissionForDate(_currentTime) != null) ...[
+                    const SizedBox(height: 10),
+                    _buildMissionDayBanner(widget.session.activeMissionForDate(_currentTime)!),
+                  ],
                   const SizedBox(height: 12),
                   _buildFourTimeTimelineCard(),
                   const SizedBox(height: 10),
@@ -1198,9 +1209,68 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
     }
   }
 
+  Widget _buildMissionDayBanner(Map<String, dynamic> mission) {
+    final title = mission['title']?.toString() ?? 'Mission Terrain';
+    final place = mission['site_name']?.toString() ?? 'Lieu désigné';
+    final endD = mission['end_date']?.toString() ?? '';
+    final rad = (mission['radius_meters'] as num?)?.round() ?? 120;
+    final eff = widget.session.effectiveScheduleForDate(_currentTime);
+    final horaire = eff.isArrivalOnly
+        ? 'Arrivée ${eff.morningStart}'
+        : (eff.isDepartureOnly ? 'Départ ${eff.afternoonEnd}' : '${eff.morningStart} → ${eff.afternoonEnd}');
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFFDE68A), width: 1.4),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: const Color(0xFFF59E0B),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: const Icon(Icons.flag_rounded, color: Colors.white, size: 18),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'MISSION DU JOUR • $title',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Color(0xFF92400E), fontSize: 10.5, fontWeight: FontWeight.w900, letterSpacing: 0.3),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '$place (${rad}m) • $horaire${endD.isNotEmpty ? ' • Jusqu\'au $endD' : ''}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Color(0xFF78350F), fontSize: 11, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildCompactClockAndZoneBanner(String timeStr) {
     final progressPct = _computeDayProgressPercent();
     final hasWifi = _wifiBssid != null && _wifiBssid!.isNotEmpty;
+    final hasMission = widget.session.activeMissionForDate(_currentTime) != null;
+    final targetLabel = hasMission
+        ? "Mission Terrain • ${widget.session.effectiveSiteNameToday}"
+        : "Horloge Satellite • ${widget.session.establishmentName}";
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
@@ -1227,7 +1297,7 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  "Horloge Satellite • ${widget.session.establishmentName}",
+                  targetLabel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(

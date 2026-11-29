@@ -6,6 +6,8 @@ import 'package:latlong2/latlong.dart';
 import 'package:network_info_plus/network_info_plus.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../../services/manager_api_service.dart';
+import 'bulk_assign_sheet.dart';
+import 'missions_section.dart';
 
 class _WifiEntry {
   final String ssid;
@@ -17,17 +19,25 @@ class _WifiEntry {
 class SitesTab extends StatefulWidget {
   final ManagerSession session;
   final List<Map<String, dynamic>> sites;
+  final List<Map<String, dynamic>> employees;
+  final List<Map<String, dynamic>> schedules;
+  final Map<String, dynamic> orgSecurityConfig;
   final Future<void> Function() onRefresh;
   final void Function(String msg) onToast;
   final int quickAddTrigger;
+  final int missionsTabTrigger;
 
   const SitesTab({
     super.key,
     required this.session,
     required this.sites,
+    required this.employees,
+    required this.schedules,
+    required this.orgSecurityConfig,
     required this.onRefresh,
     required this.onToast,
     this.quickAddTrigger = 0,
+    this.missionsTabTrigger = 0,
   });
 
   @override
@@ -38,6 +48,8 @@ class _SitesTabState extends State<SitesTab> {
   final _api = ManagerApiService();
   String? _confirmDeleteId;
   int _handledTrigger = 0;
+  int _handledMissionsTrigger = 0;
+  bool _showMissions = false;
 
   @override
   void initState() {
@@ -52,8 +64,13 @@ class _SitesTabState extends State<SitesTab> {
   }
 
   void _checkQuickAdd() {
+    if (widget.missionsTabTrigger > _handledMissionsTrigger) {
+      _handledMissionsTrigger = widget.missionsTabTrigger;
+      _showMissions = true;
+    }
     if (widget.quickAddTrigger > _handledTrigger) {
       _handledTrigger = widget.quickAddTrigger;
+      _showMissions = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _openSiteModal();
       });
@@ -703,10 +720,73 @@ class _SitesTabState extends State<SitesTab> {
 
   @override
   Widget build(BuildContext context) {
+    final missionsCount = (widget.orgSecurityConfig['missions'] as List<dynamic>? ?? []).length;
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
       physics: const BouncingScrollPhysics(),
       children: [
+        // Sélecteur Sites Permanents | Missions & Activités Terrain
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => setState(() => _showMissions = false),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    decoration: BoxDecoration(
+                      color: !_showMissions ? const Color(0xFF1D4ED8) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Center(
+                      child: Text(
+                        'Sites Permanents (${widget.sites.length})',
+                        style: TextStyle(color: !_showMissions ? Colors.white : const Color(0xFF475569), fontWeight: FontWeight.w800, fontSize: 11.5),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => setState(() => _showMissions = true),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    decoration: BoxDecoration(
+                      color: _showMissions ? const Color(0xFFD97706) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Center(
+                      child: Text(
+                        'Missions Terrain ($missionsCount)',
+                        style: TextStyle(color: _showMissions ? Colors.white : const Color(0xFF475569), fontWeight: FontWeight.w800, fontSize: 11.5),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        if (_showMissions)
+          MissionsSection(
+            session: widget.session,
+            orgSecurityConfig: widget.orgSecurityConfig,
+            sites: widget.sites,
+            employees: widget.employees,
+            onRefresh: widget.onRefresh,
+            onToast: widget.onToast,
+          )
+        else ...[
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -851,7 +931,7 @@ class _SitesTabState extends State<SitesTab> {
                         child: ElevatedButton.icon(
                           onPressed: () => _openSiteModal(site),
                           icon: const Icon(Icons.edit_location_alt_rounded, size: 15, color: Color(0xFF1D4ED8)),
-                          label: const Text('Modifier / Calibrer', style: TextStyle(color: Color(0xFF0F172A), fontSize: 11.5, fontWeight: FontWeight.w800)),
+                          label: const Text('Calibrer', style: TextStyle(color: Color(0xFF0F172A), fontSize: 11.5, fontWeight: FontWeight.w800)),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFFF1F5F9),
                             elevation: 0,
@@ -859,16 +939,30 @@ class _SitesTabState extends State<SitesTab> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       OutlinedButton.icon(
-                        onPressed: () => setState(() => _confirmDeleteId = siteId),
-                        icon: const Icon(Icons.delete_outline_rounded, size: 15, color: Color(0xFFBE123C)),
-                        label: const Text('Supprimer', style: TextStyle(color: Color(0xFFBE123C), fontSize: 11.5, fontWeight: FontWeight.w800)),
+                        onPressed: () => BulkAssignSheet.show(
+                          context,
+                          session: widget.session,
+                          employees: widget.employees,
+                          sites: widget.sites,
+                          schedules: widget.schedules,
+                          preselectedSiteId: siteId,
+                          onRefresh: widget.onRefresh,
+                          onToast: widget.onToast,
+                        ),
+                        icon: const Icon(Icons.group_add_rounded, size: 14, color: Color(0xFF1D4ED8)),
+                        label: const Text('Équipe', style: TextStyle(color: Color(0xFF1D4ED8), fontSize: 11.5, fontWeight: FontWeight.w800)),
                         style: OutlinedButton.styleFrom(
-                          backgroundColor: const Color(0xFFFFF1F2),
-                          side: const BorderSide(color: Color(0xFFFECDD3)),
+                          backgroundColor: const Color(0xFFEFF6FF),
+                          side: const BorderSide(color: Color(0xFFBFDBFE)),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         ),
+                      ),
+                      const SizedBox(width: 6),
+                      IconButton(
+                        onPressed: () => setState(() => _confirmDeleteId = siteId),
+                        icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Color(0xFFBE123C)),
                       ),
                     ],
                   ),
@@ -876,6 +970,7 @@ class _SitesTabState extends State<SitesTab> {
             ),
           );
         }),
+        ],
       ],
     );
   }

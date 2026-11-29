@@ -24,6 +24,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   late EmployeeSession _session;
   late List<Widget> _pages;
   Timer? _broadcastPollTimer;
+  Timer? _sessionSyncTimer;
   StreamSubscription<Map<String, dynamic>>? _fcmSub;
   bool _isShowingBroadcastDialog = false;
   Map<String, dynamic>? _activeBroadcastBanner;
@@ -35,11 +36,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     _rebuildPages();
     _syncLatestSession();
 
-    // Abonnement FCM au canal de l'organisation pour recevoir les notifications même app fermée
-    PushNotificationService().syncOrganizationSubscription(widget.session.orgId);
+    // Abonnement FCM au canal de l'organisation + canal personnel pour les messages segmentés et missions
+    PushNotificationService().syncOrganizationSubscription(widget.session.orgId, employeeId: widget.session.id);
     _fcmSub = PushNotificationService().foregroundBroadcastStream.listen((broadcast) {
       if (mounted) {
         _presentBroadcastAlert(broadcast);
+        _syncLatestSession();
       }
     });
 
@@ -61,11 +63,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         _checkForEmergencyBroadcast();
       }
     });
+    _sessionSyncTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+      if (mounted) {
+        _syncLatestSession();
+      }
+    });
   }
 
   void _rebuildPages() {
+    final mSig = _session.activeMissions.map((m) => '${m['id']}:${m['start_date']}:${m['end_date']}:${m['morning_start']}').join(',');
     final keyStr =
-        '${_session.scheduleCategory}_${_session.morningStart}_${_session.afternoonEnd}_${_session.hasBreakToday}_${_session.scheduleDayOverrides.length}_${_session.faceUpdateCount}';
+        '${_session.scheduleCategory}_${_session.morningStart}_${_session.afternoonEnd}_${_session.hasBreakToday}_${_session.scheduleDayOverrides.length}_${_session.faceUpdateCount}_$mSig';
     _pages = [
       ClockInScreen(key: ValueKey('clk_$keyStr'), session: _session),
       StatsTab(key: ValueKey('sts_$keyStr'), session: _session),
@@ -87,13 +95,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   @override
   void dispose() {
     _broadcastPollTimer?.cancel();
+    _sessionSyncTimer?.cancel();
     _fcmSub?.cancel();
     super.dispose();
   }
 
   Future<void> _checkForEmergencyBroadcast() async {
     if (_isShowingBroadcastDialog) return;
-    final broadcast = await OfflineSyncService().fetchUnseenBroadcast(widget.session.orgId);
+    final broadcast = await OfflineSyncService().fetchUnseenBroadcast(
+      widget.session.orgId,
+      employeeId: _session.id,
+    );
     if (!mounted || broadcast == null) return;
     await _presentBroadcastAlert(broadcast);
   }

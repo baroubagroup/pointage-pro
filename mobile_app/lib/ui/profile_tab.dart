@@ -316,9 +316,27 @@ class _ProfileTabState extends State<ProfileTab> {
               icon: Icons.business_rounded,
               iconColor: const Color(0xFF2563EB),
               children: [
+                if (_currentSession.activeMissionForDate(DateTime.now()) != null) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFFBEB),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFFFDE68A)),
+                      ),
+                      child: Text(
+                        "Mission active aujourd'hui : ${_currentSession.activeMissionForDate(DateTime.now())!['title']} à ${_currentSession.effectiveSiteNameToday} (${_currentSession.effectiveRadiusToday.toStringAsFixed(0)}m)",
+                        style: const TextStyle(color: Color(0xFF92400E), fontSize: 11, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                ],
                 _buildDetailRow(
                   icon: Icons.location_on_rounded,
-                  label: "Site Assigné",
+                  label: "Site Principal",
                   value: _currentSession.establishmentName,
                   accentColor: const Color(0xFF10B981),
                 ),

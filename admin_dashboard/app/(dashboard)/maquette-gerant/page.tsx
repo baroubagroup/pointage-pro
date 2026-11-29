@@ -256,6 +256,10 @@ export default function MaquetteGerantPage() {
   const [showAddSiteModal, setShowAddSiteModal] = useState(false);
   const [showAddScheduleModal, setShowAddScheduleModal] = useState(false);
   const [showBroadcastModal, setShowBroadcastModal] = useState(false);
+  const [broadcastTargetMode, setBroadcastTargetMode] = useState<'ALL' | 'SITES' | 'CUSTOM'>('ALL');
+  const [broadcastSiteIds, setBroadcastSiteIds] = useState<string[]>([]);
+  const [broadcastEmpIds, setBroadcastEmpIds] = useState<string[]>([]);
+  const [broadcastSearch, setBroadcastSearch] = useState('');
   const [showQrModal, setShowQrModal] = useState<any | null>(null);
   const [showRelevesDrawer, setShowRelevesDrawer] = useState(false);
   const [showSecurityDrawer, setShowSecurityDrawer] = useState(false);
@@ -2632,6 +2636,13 @@ export default function MaquetteGerantPage() {
       const targetOrgId = orgId || (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null) || '53055b65-de5a-40af-9f1c-d27bd83e7c68';
       const mgrName = (typeof window !== 'undefined' ? localStorage.getItem('pointage_manager_name') : null) || 'Direction / Gérant';
 
+      const targetSummary =
+        broadcastTargetMode === 'ALL'
+          ? 'Toute l\'entreprise'
+          : broadcastTargetMode === 'SITES'
+            ? `${broadcastSiteIds.length} site(s) sélectionné(s)`
+            : `${broadcastEmpIds.length}/${dbEmployees.length} collaborateur(s)`;
+
       const res = await fetch('/api/broadcast', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2639,7 +2650,11 @@ export default function MaquetteGerantPage() {
           org_id: targetOrgId,
           message: msg,
           sender: mgrName,
-          urgent: true
+          urgent: true,
+          target_mode: broadcastTargetMode,
+          target_site_ids: broadcastSiteIds,
+          target_employee_ids: broadcastEmpIds,
+          target_summary: targetSummary
         })
       });
       const data = await res.json();
@@ -5483,8 +5498,125 @@ export default function MaquetteGerantPage() {
                   </button>
                 </div>
                 <p className="text-[10px] text-slate-500">
-                  Enregistre l&apos;alerte sur Supabase et déclenche instantanément un pop-up prioritaire + vibration sur les applications mobiles ouvertes de {orgName}.
+                  Choisissez précisément qui reçoit l&apos;alerte sur son téléphone ({orgName}).
                 </p>
+
+                {/* Sélecteur de segmentation des destinataires */}
+                <div className="space-y-2 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                  <div className="grid grid-cols-3 gap-1 text-[10px] font-extrabold">
+                    {[
+                      { id: 'ALL' as const, label: 'Toute l\'équipe' },
+                      { id: 'SITES' as const, label: 'Par Site(s)' },
+                      { id: 'CUSTOM' as const, label: 'Personnalisé' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setBroadcastTargetMode(opt.id);
+                          if (opt.id === 'CUSTOM' && broadcastEmpIds.length === 0) {
+                            setBroadcastEmpIds(dbEmployees.map((emp: any) => String(emp.id)));
+                          }
+                        }}
+                        className={`py-1.5 px-1.5 rounded-lg transition cursor-pointer ${
+                          broadcastTargetMode === opt.id
+                            ? 'bg-[#1D4ED8] text-white shadow-xs'
+                            : 'bg-white text-slate-600 border border-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {broadcastTargetMode === 'SITES' && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {dbEstablishments.map((site: any) => {
+                        const sid = String(site.id);
+                        const checked = broadcastSiteIds.includes(sid);
+                        return (
+                          <button
+                            key={sid}
+                            type="button"
+                            onClick={() =>
+                              setBroadcastSiteIds((prev) =>
+                                prev.includes(sid) ? prev.filter((x) => x !== sid) : [...prev, sid]
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition ${
+                              checked
+                                ? 'bg-blue-600 text-white border-blue-600'
+                                : 'bg-white text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {checked ? '✓ ' : ''}{site.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {broadcastTargetMode === 'CUSTOM' && (
+                    <div className="space-y-1.5 pt-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <input
+                          type="text"
+                          value={broadcastSearch}
+                          onChange={(e) => setBroadcastSearch(e.target.value)}
+                          placeholder="Filtrer (tout cocher puis décocher les exclus)..."
+                          className="flex-1 bg-white border border-slate-200 rounded-lg px-2 py-1 text-[10px] text-slate-900"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setBroadcastEmpIds(dbEmployees.map((emp: any) => String(emp.id)))}
+                          className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 text-[9.5px] font-extrabold cursor-pointer"
+                        >
+                          Tout
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBroadcastEmpIds([])}
+                          className="px-2 py-1 rounded-lg bg-slate-200 text-slate-700 text-[9.5px] font-extrabold cursor-pointer"
+                        >
+                          Aucun
+                        </button>
+                      </div>
+                      <div className="max-h-28 overflow-y-auto space-y-1 pr-0.5">
+                        {dbEmployees
+                          .filter((emp: any) =>
+                            !broadcastSearch.trim() ||
+                            String(emp.full_name || '').toLowerCase().includes(broadcastSearch.toLowerCase())
+                          )
+                          .map((emp: any) => {
+                            const eid = String(emp.id);
+                            const checked = broadcastEmpIds.includes(eid);
+                            return (
+                              <label
+                                key={eid}
+                                className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2 py-1 text-[10px] cursor-pointer"
+                              >
+                                <span className="font-bold text-slate-800 truncate">{emp.full_name}</span>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setBroadcastEmpIds((prev) =>
+                                      prev.includes(eid) ? prev.filter((x) => x !== eid) : [...prev, eid]
+                                    )
+                                  }
+                                  className="accent-blue-600"
+                                />
+                              </label>
+                            );
+                          })}
+                      </div>
+                      <p className="text-[9.5px] font-bold text-blue-700">
+                        {broadcastEmpIds.length} / {dbEmployees.length} destinataire(s) sélectionné(s)
+                      </p>
+                    </div>
+                  )}
+                </div>
+
                 {latestBroadcast && (
                   <div className="p-2.5 rounded-xl bg-blue-50/80 border border-blue-200 text-[10px] text-slate-700 space-y-0.5">
                     <div className="flex items-center justify-between font-bold text-[#1D4ED8]">
@@ -5508,7 +5640,12 @@ export default function MaquetteGerantPage() {
                 <button
                   type="button"
                   onClick={handleSendBroadcast}
-                  disabled={broadcastSending || !broadcastText.trim()}
+                  disabled={
+                    broadcastSending ||
+                    !broadcastText.trim() ||
+                    (broadcastTargetMode === 'SITES' && broadcastSiteIds.length === 0) ||
+                    (broadcastTargetMode === 'CUSTOM' && broadcastEmpIds.length === 0)
+                  }
                   className="w-full py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 font-bold text-xs text-white rounded-xl transition cursor-pointer active:scale-95 shadow-md shadow-blue-500/20"
                 >
                   {broadcastSending ? 'Diffusion vers Supabase...' : 'Diffuser l\'Alerte aux Smartphones'}

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'offline_sync_service.dart';
@@ -17,6 +18,7 @@ class PushNotificationService {
 
   bool _initialized = false;
   String? _currentSubscribedTopic;
+  String? _currentSubscribedEmpTopic;
 
   final _foregroundBroadcastController = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get foregroundBroadcastStream => _foregroundBroadcastController.stream;
@@ -24,6 +26,11 @@ class PushNotificationService {
   String getOrgTopic(String orgId) {
     final clean = orgId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9\-_.~%]'), '_');
     return 'org_$clean';
+  }
+
+  String getEmployeeTopic(String employeeId) {
+    final clean = employeeId.trim().replaceAll(RegExp(r'[^a-zA-Z0-9\-_.~%]'), '_');
+    return 'emp_$clean';
   }
 
   Future<void> initialize() async {
@@ -59,10 +66,26 @@ class PushNotificationService {
     }
   }
 
-  void _handleIncomingRemoteMessage(RemoteMessage message) {
+  Future<void> _handleIncomingRemoteMessage(RemoteMessage message) async {
     final data = message.data;
     final bodyText = message.notification?.body ?? data['message']?.toString() ?? '';
     if (bodyText.trim().isEmpty) return;
+
+    // Filtrer si la notification est segmentée par IDs d'employés
+    final rawTargets = data['target_employee_ids']?.toString().trim() ?? '';
+    if (rawTargets.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawTargets);
+        if (decoded is List && decoded.isNotEmpty) {
+          final currentEmpId = await OfflineSyncService().getDeviceLockedEmployeeId();
+          if (currentEmpId != null &&
+              currentEmpId.isNotEmpty &&
+              !decoded.map((e) => e.toString()).contains(currentEmpId)) {
+            return;
+          }
+        }
+      } catch (_) {}
+    }
 
     final broadcastId = data['broadcast_id']?.toString() ?? message.messageId ?? DateTime.now().millisecondsSinceEpoch.toString();
     _foregroundBroadcastController.add({
@@ -74,7 +97,7 @@ class PushNotificationService {
     });
   }
 
-  Future<void> syncOrganizationSubscription(String orgId) async {
+  Future<void> syncOrganizationSubscription(String orgId, {String? employeeId}) async {
     if (orgId.trim().isEmpty) return;
     await initialize();
     if (!_initialized) return;
@@ -94,6 +117,22 @@ class PushNotificationService {
       await messaging.subscribeToTopic(newTopic);
       _currentSubscribedTopic = newTopic;
       await OfflineSyncService().setMetaValue('fcm_subscribed_topic', newTopic);
+
+      // Abonnement au canal personnel pour recevoir les annonces segmentées & convocations de missions
+      final cleanEmpId = (employeeId ?? '').trim();
+      if (cleanEmpId.isNotEmpty) {
+        final newEmpTopic = getEmployeeTopic(cleanEmpId);
+        final prevSavedEmpTopic = await OfflineSyncService().getMetaValue('fcm_subscribed_emp_topic');
+        if (prevSavedEmpTopic != null && prevSavedEmpTopic.isNotEmpty && prevSavedEmpTopic != newEmpTopic) {
+          await messaging.unsubscribeFromTopic(prevSavedEmpTopic);
+        }
+        if (_currentSubscribedEmpTopic != null && _currentSubscribedEmpTopic != newEmpTopic) {
+          await messaging.unsubscribeFromTopic(_currentSubscribedEmpTopic!);
+        }
+        await messaging.subscribeToTopic(newEmpTopic);
+        _currentSubscribedEmpTopic = newEmpTopic;
+        await OfflineSyncService().setMetaValue('fcm_subscribed_emp_topic', newEmpTopic);
+      }
 
       // S'assure que l'appareil est bien enregistré auprès de FCM
       await messaging.register();

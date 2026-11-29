@@ -114,6 +114,9 @@ class OfflineSyncService {
       if (!cols.contains('schedule_day_overrides')) {
         await db.execute("ALTER TABLE employee_session ADD COLUMN schedule_day_overrides TEXT DEFAULT '{}'");
       }
+      if (!cols.contains('active_missions')) {
+        await db.execute("ALTER TABLE employee_session ADD COLUMN active_missions TEXT DEFAULT '[]'");
+      }
     } catch (_) {}
   }
 
@@ -154,6 +157,7 @@ class OfflineSyncService {
             schedule_category TEXT,
             weekly_hours REAL,
             schedule_day_overrides TEXT,
+            active_missions TEXT,
             working_days TEXT,
             morning_start TEXT,
             morning_end TEXT,
@@ -614,6 +618,9 @@ class OfflineSyncService {
     if (scheduleId != null && allOverrides[scheduleId] is Map) {
       schedOverrides = Map<String, dynamic>.from(allOverrides[scheduleId]);
     }
+    final List<Map<String, dynamic>> rawMissions = (secCfg['missions'] is List)
+        ? (secCfg['missions'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : <Map<String, dynamic>>[];
 
     final lunchStartRaw = (schedData?['lunch_start'] as String? ?? '').trim();
     final lunchEndRaw = (schedData?['lunch_end'] as String? ?? '').trim();
@@ -648,6 +655,7 @@ class OfflineSyncService {
       scheduleCategory: scheduleCategory,
       weeklyHours: schedData?['weekly_hours'] != null ? (schedData['weekly_hours'] as num).toDouble() : 40.0,
       scheduleDayOverrides: schedOverrides,
+      activeMissions: rawMissions,
       workingDays: workingDays,
       morningStart: (schedData?['morning_start'] as String? ?? '08:00').sliceSafe(0, 5),
       morningEnd: (schedData?['morning_end'] as String? ?? '17:00').sliceSafe(0, 5),
@@ -1067,6 +1075,7 @@ class OfflineSyncService {
             scheduleCategory: currentSession.scheduleCategory,
             weeklyHours: currentSession.weeklyHours,
             scheduleDayOverrides: currentSession.scheduleDayOverrides,
+            activeMissions: currentSession.activeMissions,
             workingDays: currentSession.workingDays,
             morningStart: currentSession.morningStart,
             morningEnd: currentSession.morningEnd,
@@ -1318,7 +1327,7 @@ class OfflineSyncService {
     return _supabaseUrl != prevUrl || _apiKey != prevKey;
   }
 
-  Future<Map<String, dynamic>?> fetchUnseenBroadcast(String orgId) async {
+  Future<Map<String, dynamic>?> fetchUnseenBroadcast(String orgId, {String? employeeId}) async {
     if (orgId.trim().isEmpty) return null;
     try {
       final Uri url = Uri.parse(
@@ -1345,6 +1354,17 @@ class OfflineSyncService {
             final broadcast = Map<String, dynamic>.from(latest);
             final broadcastId = broadcast['id']?.toString() ?? '';
             if (broadcastId.isEmpty) return null;
+
+            // Vérification de ciblage segmenté (ne jamais afficher aux collaborateurs non concernés)
+            final targetList = broadcast['target_employee_ids'];
+            if (targetList is List) {
+              final empId = (employeeId ?? (await getStoredEmployeeSession())?.id ?? '').trim();
+              final allowedIds = targetList.map((e) => e.toString().trim()).toSet();
+              if (empId.isNotEmpty && !allowedIds.contains(empId)) {
+                return null;
+              }
+            }
+
             final seenId = await getMetaValue('last_seen_broadcast_id');
             if (seenId != broadcastId) {
               return broadcast;

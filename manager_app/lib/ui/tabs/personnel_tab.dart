@@ -8,6 +8,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../manager_qr_pdf_helper.dart';
 import '../../services/manager_api_service.dart';
+import 'bulk_assign_sheet.dart';
 
 class PersonnelTab extends StatefulWidget {
   final ManagerSession session;
@@ -507,10 +508,37 @@ class _PersonnelTabState extends State<PersonnelTab> {
       int? colMat = _guessColumnIndex(headers, ['matricule', 'mat', 'code', 'identifiant', 'id'], exclude: {?colNom, ?colPrenom});
       int? colPhone = _guessColumnIndex(headers, ['tél', 'tel', 'phone', 'mobile', 'whatsapp', 'contact', 'numéro', 'numero'], exclude: {?colNom, ?colPrenom, ?colMat});
       int? colRole = _guessColumnIndex(headers, ['rôle', 'role', 'poste', 'fonction', 'service', 'département'], exclude: {?colNom, ?colPrenom, ?colMat, ?colPhone});
+      int? colSite = _guessColumnIndex(headers, ['site', 'agence', 'lieu', 'bureau', 'établissement', 'etablissement', 'ville'], exclude: {?colNom, ?colPrenom, ?colMat, ?colPhone, ?colRole});
+      int? colSched = _guessColumnIndex(headers, ['couloir', 'horaire', 'planning', 'shift'], exclude: {?colNom, ?colPrenom, ?colMat, ?colPhone, ?colRole, ?colSite});
 
       String? selectedSiteId = widget.sites.isNotEmpty ? widget.sites.first['id'].toString() : null;
       String? selectedSchedId = widget.schedules.isNotEmpty ? widget.schedules.first['id'].toString() : null;
       bool importing = false;
+
+      String? resolveSiteIdByName(String raw) {
+        final q = raw.trim().toLowerCase();
+        if (q.isEmpty) return null;
+        for (final s in widget.sites) {
+          final name = (s['name']?.toString() ?? '').toLowerCase();
+          final city = (s['city']?.toString() ?? '').toLowerCase();
+          if (name == q || city == q || name.contains(q) || (name.isNotEmpty && q.contains(name))) {
+            return s['id'].toString();
+          }
+        }
+        return null;
+      }
+
+      String? resolveSchedIdByName(String raw) {
+        final q = raw.trim().toLowerCase();
+        if (q.isEmpty) return null;
+        for (final sc in widget.schedules) {
+          final name = (sc['name']?.toString() ?? '').toLowerCase();
+          if (name == q || name.contains(q) || (name.isNotEmpty && q.contains(name))) {
+            return sc['id'].toString();
+          }
+        }
+        return null;
+      }
 
       if (!mounted) return;
       await showModalBottomSheet<void>(
@@ -535,7 +563,24 @@ class _PersonnelTabState extends State<PersonnelTab> {
                 final role = (colRole != null && colRole! < r.length && r[colRole!].trim().isNotEmpty)
                     ? r[colRole!].trim()
                     : 'Collaborateur';
-                out.add({'full_name': fullName, 'matricule': mat, 'phone': phone, 'role': role});
+                final rawSiteText = (colSite != null && colSite! < r.length) ? r[colSite!].trim() : '';
+                final rawSchedText = (colSched != null && colSched! < r.length) ? r[colSched!].trim() : '';
+                final matchedSiteId = resolveSiteIdByName(rawSiteText) ?? selectedSiteId;
+                final matchedSchedId = resolveSchedIdByName(rawSchedText) ?? selectedSchedId;
+                final matchedSiteName = widget.sites.firstWhere(
+                  (s) => s['id'].toString() == matchedSiteId,
+                  orElse: () => {'name': 'Défaut'},
+                )['name'];
+
+                out.add({
+                  'full_name': fullName,
+                  'matricule': mat,
+                  'phone': phone,
+                  'role': role,
+                  if (matchedSiteId != null) 'establishment_id': matchedSiteId,
+                  if (matchedSchedId != null) 'schedule_id': matchedSchedId,
+                  '_site_label': matchedSiteName,
+                });
               }
               return out;
             }
@@ -608,6 +653,10 @@ class _PersonnelTabState extends State<PersonnelTab> {
                     colSelector('Matricule', colMat, (v) => setSheet(() => colMat = v)),
                     colSelector('Téléphone / WhatsApp', colPhone, (v) => setSheet(() => colPhone = v)),
                     colSelector('Rôle / Poste', colRole, (v) => setSheet(() => colRole = v)),
+                    if (widget.sites.isNotEmpty)
+                      colSelector('Site / Affectation (par ligne)', colSite, (v) => setSheet(() => colSite = v)),
+                    if (widget.schedules.isNotEmpty)
+                      colSelector('Couloir horaire (par ligne)', colSched, (v) => setSheet(() => colSched = v)),
                     if (widget.sites.isNotEmpty) ...[
                       DropdownButtonFormField<String>(
                         initialValue: selectedSiteId,
@@ -639,7 +688,7 @@ class _PersonnelTabState extends State<PersonnelTab> {
                             const Text('Sélectionnez la colonne contenant les noms.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B)))
                           else
                             ...preview.map((p) => Text(
-                                  '• ${p['full_name']}  |  ${p['matricule']}  |  ${p['phone'].toString().isEmpty ? 'Sans tél.' : p['phone']}  (${p['role']})',
+                                  '• ${p['full_name']}  |  ${p['matricule']}  |  ${p['_site_label'] ?? 'Site défaut'} (${p['role']})',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF0F172A)),
@@ -777,20 +826,55 @@ class _PersonnelTabState extends State<PersonnelTab> {
           ],
         ),
         const SizedBox(height: 8),
-        InkWell(
-          onTap: widget.onOpenFlashKit,
-          borderRadius: BorderRadius.circular(14),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('Admission : $admLabel', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
-                const Text('Régler →', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF1D4ED8))),
-              ],
+        Row(
+          children: [
+            Expanded(
+              child: InkWell(
+                onTap: () => BulkAssignSheet.show(
+                  context,
+                  session: widget.session,
+                  employees: widget.employees,
+                  sites: widget.sites,
+                  schedules: widget.schedules,
+                  onRefresh: widget.onRefresh,
+                  onToast: widget.onToast,
+                ),
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                  decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFBFDBFE))),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.group_add_rounded, size: 15, color: Color(0xFF1D4ED8)),
+                      SizedBox(width: 5),
+                      Flexible(
+                        child: Text('Affecter en masse', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF1D4ED8))),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
-          ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: InkWell(
+                onTap: widget.onOpenFlashKit,
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(child: Text(admLabel, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)))),
+                      const Text('Régler →', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Color(0xFF1D4ED8))),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 10),
 

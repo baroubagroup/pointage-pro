@@ -43,6 +43,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
   bool _refreshing = false;
   int _quickAddEmpTrigger = 0;
   int _quickAddSiteTrigger = 0;
+  int _missionsTabTrigger = 0;
 
   Map<String, dynamic>? _org;
   List<Map<String, dynamic>> _sites = [];
@@ -183,94 +184,253 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
   Future<void> _openBroadcastModal() async {
     final msgCtrl = TextEditingController();
     bool sending = false;
+    String targetMode = 'ALL'; // 'ALL' | 'SITES' | 'CUSTOM'
+    final selectedSiteIds = <String>{};
+    final selectedEmpIds = _employees.map((e) => e['id'].toString()).toSet();
+    String empSearch = '';
+
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(18, 16, 18, MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        builder: (ctx, setSheet) {
+          final visibleEmps = _employees.where((e) {
+            if (empSearch.trim().isEmpty) return true;
+            final q = empSearch.toLowerCase();
+            return (e['full_name']?.toString().toLowerCase().contains(q) ?? false) ||
+                (e['employee_matricule']?.toString().toLowerCase().contains(q) ?? false);
+          }).toList();
+
+          final bool missingTarget = (targetMode == 'SITES' && selectedSiteIds.isEmpty) ||
+              (targetMode == 'CUSTOM' && selectedEmpIds.isEmpty);
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(18, 16, 18, MediaQuery.of(ctx).viewInsets.bottom + 24),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Diffuser une Alerte Push (FCM)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
-                  IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded, color: Color(0xFF1D4ED8))),
-                ],
-              ),
-              const Text('Apparaît instantanément sur tous les téléphones des collaborateurs (même écran verrouillé).', style: TextStyle(color: Color(0xFF64748B), fontSize: 11.5)),
-              if (_secConfig['latest_broadcast'] is Map) ...[
-                const SizedBox(height: 10),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEFF6FF),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFFBFDBFE)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('Dernière alerte active', style: TextStyle(color: Color(0xFF1D4ED8), fontWeight: FontWeight.w900, fontSize: 10.5)),
-                      const SizedBox(height: 2),
-                      Text(
-                        '« ${(_secConfig['latest_broadcast'] as Map)['message'] ?? ''} »',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Color(0xFF1E293B), fontSize: 11.5, fontWeight: FontWeight.w600),
-                      ),
+                      const Text('Diffuser une Alerte Push (FCM)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+                      IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded, color: Color(0xFF1D4ED8))),
                     ],
                   ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              TextField(
-                controller: msgCtrl,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  hintText: 'Ex: Réunion générale à 08h30 dans le hall principal...',
-                  filled: true,
-                  fillColor: Color(0xFFF8FAFC),
-                  border: OutlineInputBorder(),
-                ),
+                  const Text('Décidez précisément qui reçoit cette notification (même app fermée).', style: TextStyle(color: Color(0xFF64748B), fontSize: 11)),
+                  const SizedBox(height: 10),
+
+                  // Sélecteur de segmentation (Tout le monde / Par Site(s) / Personnalisé "Tous sauf...")
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Center(child: Text('Tous', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                                selected: targetMode == 'ALL',
+                                onSelected: (_) => setSheet(() => targetMode = 'ALL'),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Center(child: Text('Par Site(s)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                                selected: targetMode == 'SITES',
+                                onSelected: (_) => setSheet(() => targetMode = 'SITES'),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Center(child: Text('Tous sauf…', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800))),
+                                selected: targetMode == 'CUSTOM',
+                                onSelected: (_) => setSheet(() => targetMode = 'CUSTOM'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (targetMode == 'SITES') ...[
+                          const SizedBox(height: 8),
+                          if (_sites.isEmpty)
+                            const Text('Aucun site configuré.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B)))
+                          else
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: _sites.map((s) {
+                                final sid = s['id'].toString();
+                                final count = _employees.where((e) => e['default_establishment_id']?.toString() == sid).length;
+                                final checked = selectedSiteIds.contains(sid);
+                                return FilterChip(
+                                  label: Text('${s['name']} ($count)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                                  selected: checked,
+                                  selectedColor: const Color(0xFFDBEAFE),
+                                  onSelected: (v) => setSheet(() {
+                                    if (v) {
+                                      selectedSiteIds.add(sid);
+                                    } else {
+                                      selectedSiteIds.remove(sid);
+                                    }
+                                  }),
+                                );
+                              }).toList(),
+                            ),
+                        ],
+                        if (targetMode == 'CUSTOM') ...[
+                          const SizedBox(height: 8),
+                          TextField(
+                            onChanged: (v) => setSheet(() => empSearch = v),
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.search_rounded, size: 17),
+                              hintText: 'Chercher ou décocher les personnes exclues...',
+                              isDense: true,
+                              filled: true,
+                              fillColor: Colors.white,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text('${selectedEmpIds.length}/${_employees.length} destinataire(s)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF1D4ED8))),
+                              Row(
+                                children: [
+                                  TextButton(
+                                    onPressed: () => setSheet(() => selectedEmpIds.addAll(_employees.map((e) => e['id'].toString()))),
+                                    child: const Text('Tout cocher', style: TextStyle(fontSize: 10.5)),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => setSheet(() => selectedEmpIds.clear()),
+                                    child: const Text('Aucun', style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          Container(
+                            constraints: const BoxConstraints(maxHeight: 165),
+                            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFE2E8F0))),
+                            child: ListView.builder(
+                              shrinkWrap: true,
+                              itemCount: visibleEmps.length,
+                              itemBuilder: (_, idx) {
+                                final e = visibleEmps[idx];
+                                final eid = e['id'].toString();
+                                return CheckboxListTile(
+                                  dense: true,
+                                  value: selectedEmpIds.contains(eid),
+                                  onChanged: (v) => setSheet(() {
+                                    if (v == true) {
+                                      selectedEmpIds.add(eid);
+                                    } else {
+                                      selectedEmpIds.remove(eid);
+                                    }
+                                  }),
+                                  title: Text(e['full_name']?.toString() ?? 'Agent', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                                  subtitle: Text(e['employee_matricule']?.toString() ?? '', style: const TextStyle(fontSize: 10)),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+
+                  if (_secConfig['latest_broadcast'] is Map) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF6FF),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFFBFDBFE)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Dernière alerte (${(_secConfig['latest_broadcast'] as Map)['target_summary'] ?? 'Équipe'})',
+                            style: const TextStyle(color: Color(0xFF1D4ED8), fontWeight: FontWeight.w900, fontSize: 10.5),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '« ${(_secConfig['latest_broadcast'] as Map)['message'] ?? ''} »',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Color(0xFF1E293B), fontSize: 11.5, fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: msgCtrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      hintText: 'Ex: Réunion générale à 08h30 dans le hall principal...',
+                      filled: true,
+                      fillColor: Color(0xFFF8FAFC),
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: ElevatedButton.icon(
+                      onPressed: (sending || missingTarget)
+                          ? null
+                          : () async {
+                              if (msgCtrl.text.trim().isEmpty) return;
+                              setSheet(() => sending = true);
+                              try {
+                                final targetSummary = targetMode == 'ALL'
+                                    ? 'Toute l\'entreprise'
+                                    : (targetMode == 'SITES'
+                                        ? '${selectedSiteIds.length} site(s) sélectionné(s)'
+                                        : '${selectedEmpIds.length}/${_employees.length} collaborateur(s)');
+                                final res = await _api.sendBroadcastPush(
+                                  orgId: _session.orgId,
+                                  message: msgCtrl.text,
+                                  sender: _session.managerName,
+                                  targetMode: targetMode,
+                                  targetSiteIds: selectedSiteIds.toList(),
+                                  targetEmployeeIds: selectedEmpIds.toList(),
+                                  targetSummary: targetSummary,
+                                );
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                _toast(res['fcm_sent'] == true ? '✓ Alerte Push FCM envoyée ($targetSummary) !' : '✓ Annonce diffusée sur le Cloud ($targetSummary) !');
+                                await _loadData(silent: true);
+                              } catch (e) {
+                                setSheet(() => sending = false);
+                                _toast(e.toString());
+                              }
+                            },
+                      icon: const Icon(Icons.send_rounded, size: 16),
+                      label: Text(sending ? 'Envoi...' : 'Diffuser aux destinataires choisis', style: const TextStyle(fontWeight: FontWeight.w800)),
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: ElevatedButton.icon(
-                  onPressed: sending
-                      ? null
-                      : () async {
-                          if (msgCtrl.text.trim().isEmpty) return;
-                          setSheet(() => sending = true);
-                          try {
-                            final res = await _api.sendBroadcastPush(
-                              orgId: _session.orgId,
-                              message: msgCtrl.text,
-                              sender: _session.managerName,
-                            );
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            _toast(res['fcm_sent'] == true ? '✓ Alerte Push FCM envoyée à toute l\'équipe !' : '✓ Annonce enregistrée & diffusée en direct sur le Cloud !');
-                            await _loadData(silent: true);
-                          } catch (e) {
-                            setSheet(() => sending = false);
-                            _toast(e.toString());
-                          }
-                        },
-                  icon: const Icon(Icons.send_rounded, size: 16),
-                  label: Text(sending ? 'Envoi...' : 'Diffuser à toute l\'Équipe', style: const TextStyle(fontWeight: FontWeight.w800)),
-                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white),
-                ),
-              ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -468,7 +628,14 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
       case 'JUSTIFICATION_REJECTED':
         return ('Justificatif refusé', '$actor a refusé une demande de justificatif.');
       case 'BROADCAST_SENT':
-        return ('Annonce diffusée à l\'équipe', '$actor a envoyé une alerte push à tous les collaborateurs.');
+      case 'EMERGENCY_BROADCAST_SENT':
+        return ('Annonce diffusée', '$actor a envoyé une alerte push (${details['target_summary'] ?? 'Équipe'}).');
+      case 'EMPLOYEES_BULK_ASSIGNED':
+        return ('Affectation en masse', '$actor a affecté ${details['count'] ?? 0} collaborateur(s) à un nouveau site/couloir.');
+      case 'MISSION_SAVED':
+        return ('Mission terrain enregistrée', '$actor a déployé une mission / activité ponctuelle.');
+      case 'MISSION_DELETED':
+        return ('Mission terrain supprimée', '$actor a archivé une mission ponctuelle.');
       case 'ORG_CANONICAL_CODE_GENERATED':
         return ('Code entreprise régénéré', '$actor a généré un nouveau code d\'enrôlement canonique.');
       case 'ADMISSION_POLICY_UPDATED':
@@ -1022,7 +1189,11 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                         'sites' => SitesTab(
                             session: _session,
                             sites: _sites,
+                            employees: _employees,
+                            schedules: _schedules,
+                            orgSecurityConfig: _secConfig,
                             quickAddTrigger: _quickAddSiteTrigger,
+                            missionsTabTrigger: _missionsTabTrigger,
                             onRefresh: () => _loadData(),
                             onToast: _toast,
                           ),
@@ -1219,6 +1390,18 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                   ),
                   _drawerTabTile('cockpit', 'Cockpit Supervision', Icons.show_chart_rounded, const Color(0xFF059669)),
                   _drawerTabTile('sites', 'Sites & Géofencing (${_sites.length})', Icons.apartment_rounded, const Color(0xFF2563EB)),
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.flag_rounded, color: Color(0xFFD97706), size: 20),
+                    title: const Text('Missions & Activités Terrain', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                    onTap: () {
+                      Navigator.pop(context);
+                      setState(() {
+                        _activeTab = 'sites';
+                        _missionsTabTrigger++;
+                      });
+                    },
+                  ),
                   _drawerTabTile('equipe', 'Personnel & Enrôlement (${_employees.length})', Icons.people_alt_rounded, const Color(0xFF4F46E5)),
                   _drawerTabTile('plannings', 'Couloirs Horaires (${_schedules.length})', Icons.calendar_month_rounded, const Color(0xFFD97706)),
                   _drawerTabTile('justifs', 'Retards & Arbitrage', Icons.check_circle_outline_rounded, const Color(0xFFE11D48), badge: pendingCount),

@@ -21,7 +21,7 @@ void main() async {
 
   final EmployeeSession? activeSession = await syncService.getStoredEmployeeSession();
   if (activeSession != null) {
-    pushService.syncOrganizationSubscription(activeSession.orgId);
+    pushService.syncOrganizationSubscription(activeSession.orgId, employeeId: activeSession.id);
     reminderService.scheduleForSession(activeSession);
   }
 

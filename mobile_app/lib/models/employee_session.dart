@@ -54,12 +54,13 @@ class EmployeeSession {
   final double? establishmentLng;
   final double? establishmentRadius;
 
-  // Planning de travail personnalisé
+  // Planning de travail personnalisé & Missions terrain ponctuelles
   final String? scheduleId;
   final String scheduleName;
   final String scheduleCategory;
   final double weeklyHours;
   final Map<String, dynamic> scheduleDayOverrides;
+  final List<Map<String, dynamic>> activeMissions;
   final List<int> workingDays;
   final String morningStart;
   final String morningEnd;
@@ -93,6 +94,7 @@ class EmployeeSession {
     this.scheduleCategory = "Continu",
     this.weeklyHours = 40.0,
     this.scheduleDayOverrides = const {},
+    this.activeMissions = const [],
     this.workingDays = const [1, 2, 3, 4, 5],
     this.morningStart = "08:00",
     this.morningEnd = "17:00",
@@ -128,6 +130,7 @@ class EmployeeSession {
       'schedule_category': scheduleCategory,
       'weekly_hours': weeklyHours,
       'schedule_day_overrides': jsonEncode(scheduleDayOverrides),
+      'active_missions': jsonEncode(activeMissions),
       'working_days': workingDays.join(','),
       'morning_start': morningStart,
       'morning_end': morningEnd,
@@ -166,6 +169,19 @@ class EmployeeSession {
       } catch (_) {}
     }
 
+    List<Map<String, dynamic>> parsedMissions = [];
+    final rawMissions = map['active_missions'];
+    if (rawMissions is List) {
+      parsedMissions = rawMissions.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    } else if (rawMissions is String && rawMissions.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawMissions);
+        if (decoded is List) {
+          parsedMissions = decoded.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        }
+      } catch (_) {}
+    }
+
     final rawCat = map['schedule_category']?.toString().trim();
     final lStart = map['lunch_start']?.toString() ?? "12:00";
     final lEnd = map['lunch_end']?.toString() ?? "12:00";
@@ -197,6 +213,7 @@ class EmployeeSession {
       scheduleCategory: inferredCat,
       weeklyHours: map['weekly_hours'] != null ? (map['weekly_hours'] as num).toDouble() : 40.0,
       scheduleDayOverrides: parsedOverrides,
+      activeMissions: parsedMissions,
       workingDays: parsedDays.isNotEmpty ? parsedDays : [1, 2, 3, 4, 5],
       morningStart: map['morning_start'] ?? "08:00",
       morningEnd: map['morning_end'] ?? "17:00",
@@ -214,8 +231,91 @@ class EmployeeSession {
     return clean.length >= 5 ? clean.substring(0, 5) : clean;
   }
 
-  /// Retourne le planning effectif pour une date donnée (en tenant compte des Jours Spéciaux).
+  String _dateKey(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  /// Retourne la mission / activité terrain active pour ce collaborateur à une date donnée, s'il y en a une.
+  Map<String, dynamic>? activeMissionForDate(DateTime date) {
+    final dk = _dateKey(date);
+    for (final m in activeMissions) {
+      if (m['is_active'] == false) continue;
+      final startD = (m['start_date']?.toString() ?? '').trim();
+      final endD = (m['end_date']?.toString() ?? startD).trim();
+      if (startD.isEmpty || dk.compareTo(startD) < 0 || dk.compareTo(endD) > 0) continue;
+      final bool allAssigned = m['assign_all'] == true;
+      final List<String> ids = (m['employee_ids'] as List<dynamic>? ?? [])
+          .map((e) => e.toString())
+          .toList();
+      if (allAssigned || ids.contains(id)) {
+        return m;
+      }
+    }
+    return null;
+  }
+
+  double get effectiveLatToday =>
+      (activeMissionForDate(DateTime.now())?['latitude'] as num?)?.toDouble() ?? establishmentLat ?? 11.24700;
+  double get effectiveLngToday =>
+      (activeMissionForDate(DateTime.now())?['longitude'] as num?)?.toDouble() ?? establishmentLng ?? -4.29180;
+  double get effectiveRadiusToday =>
+      (activeMissionForDate(DateTime.now())?['radius_meters'] as num?)?.toDouble() ?? establishmentRadius ?? 120.0;
+  String get effectiveSiteNameToday =>
+      activeMissionForDate(DateTime.now())?['site_name']?.toString() ?? establishmentName;
+
+  /// Retourne le planning effectif pour une date donnée (priorité à une Mission active ce jour-là, puis Jours Spéciaux).
   EffectiveDaySchedule effectiveScheduleForDate(DateTime date) {
+    final mission = activeMissionForDate(date);
+    if (mission != null) {
+      final dk = _dateKey(date);
+      final wd = date.weekday;
+      final rawMissionOvs = mission['day_overrides'] is Map
+          ? Map<String, dynamic>.from(mission['day_overrides'])
+          : <String, dynamic>{};
+      final rawDayOv = rawMissionOvs[dk] ?? rawMissionOvs[wd.toString()];
+      final bool hasDayOv = rawDayOv is Map;
+      final Map<String, dynamic> ov = hasDayOv ? Map<String, dynamic>.from(rawDayOv) : {};
+
+      final mCat = (mission['category']?.toString() ?? 'Continu').trim();
+      final isArrOnly = mCat == 'Arrivée seule';
+      final isDepOnly = mCat == 'Départ seul';
+
+      final mStart = _hhmm(hasDayOv ? ov['morning_start']?.toString() : null, _hhmm(mission['morning_start']?.toString(), '08:00'));
+      final aEnd = _hhmm(hasDayOv ? ov['afternoon_end']?.toString() : null, _hhmm(mission['afternoon_end']?.toString(), '17:00'));
+      final lStart = _hhmm(hasDayOv ? ov['lunch_start']?.toString() : null, _hhmm(mission['lunch_start']?.toString(), '12:00'));
+      final lEnd = _hhmm(hasDayOv ? ov['lunch_end']?.toString() : null, _hhmm(mission['lunch_end']?.toString(), '13:00'));
+      final tol = (mission['tolerance_minutes'] as num?)?.toInt() ?? 15;
+
+      final bool hasBreak;
+      if (isArrOnly || isDepOnly) {
+        hasBreak = false;
+      } else if (hasDayOv && ov.containsKey('has_break')) {
+        hasBreak = ov['has_break'] == true;
+      } else if (mCat == 'Continu') {
+        hasBreak = false;
+      } else if (mCat == 'Avec pause') {
+        hasBreak = true;
+      } else {
+        hasBreak = lStart != lEnd && lStart.isNotEmpty && lEnd.isNotEmpty;
+      }
+
+      return EffectiveDaySchedule(
+        weekday: wd,
+        isWorkingDay: true,
+        category: mCat,
+        isArrivalOnly: isArrOnly,
+        isDepartureOnly: isDepOnly,
+        hasBreak: hasBreak,
+        morningStart: mStart,
+        morningEnd: hasBreak ? lStart : (isArrOnly ? mStart : aEnd),
+        lunchStart: lStart,
+        lunchEnd: lEnd,
+        afternoonStart: hasBreak ? lEnd : (isDepOnly ? aEnd : mStart),
+        afternoonEnd: aEnd,
+        toleranceMinutes: isDepOnly ? 0 : tol,
+        isSpecialOverride: true,
+      );
+    }
+
     final wd = date.weekday;
     final rawOv = scheduleDayOverrides[wd.toString()];
     final bool hasOv = rawOv is Map;
