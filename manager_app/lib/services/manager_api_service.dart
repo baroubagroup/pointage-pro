@@ -318,13 +318,14 @@ class ManagerApiService {
       } catch (_) {}
     }
 
-    // Charger le barème Suspicions de Fraude 3 paliers
+    // Charger le barème Suspicions de Fraude 3 paliers (+ fallback local depuis pointage_audit_logs)
     Map<String, dynamic> fraudSummary = {
       'suspects': [],
       'critical_count': 0,
       'moderate_count': 0,
       'total_events': 0,
     };
+    bool fraudLoaded = false;
     try {
       final fResp = await http
           .get(Uri.parse('$_apiBaseUrl/api/fraud/summary?org_id=${Uri.encodeQueryComponent(orgId)}'))
@@ -333,9 +334,49 @@ class ManagerApiService {
         final fJson = jsonDecode(fResp.body);
         if (fJson is Map && fJson['success'] == true) {
           fraudSummary = Map<String, dynamic>.from(fJson);
+          fraudLoaded = true;
         }
       }
     } catch (_) {}
+
+    if (!fraudLoaded) {
+      final cutoff = DateTime.now().toUtc().subtract(const Duration(days: 30));
+      final Map<String, Map<String, dynamic>> byEmp = {};
+      int totalEvents = 0;
+      for (final ev in auditLogs) {
+        if (ev['event_type'] != 'FRAUD_SUSPICION') continue;
+        final createdAt = DateTime.tryParse(ev['created_at']?.toString() ?? '')?.toUtc();
+        if (createdAt != null && createdAt.isBefore(cutoff)) continue;
+        final d = ev['details'];
+        if (d is! Map) continue;
+        final empId = d['employee_id']?.toString() ?? '';
+        if (empId.isEmpty) continue;
+        totalEvents++;
+        final cur = byEmp.putIfAbsent(empId, () => {
+              'employee_id': empId,
+              'employee_name': d['employee_name']?.toString() ?? 'Collaborateur',
+              'occurrences': 0,
+              'total_score': 0,
+              'last_reason': d['reason_label']?.toString() ?? d['reason_code']?.toString() ?? '',
+            });
+        cur['occurrences'] = (cur['occurrences'] as int) + 1;
+        cur['total_score'] = (cur['total_score'] as int) + ((d['score_delta'] as num?)?.toInt() ?? 20);
+      }
+      final suspects = byEmp.values.map((s) {
+        final occ = s['occurrences'] as int;
+        final score = s['total_score'] as int;
+        final tier = (score >= 80 || occ >= 3) ? 'CRITICAL' : ((score >= 40 || occ == 2) ? 'MODERATE' : 'LOW');
+        return {...s, 'tier': tier};
+      }).toList()
+        ..sort((a, b) => (b['total_score'] as int).compareTo(a['total_score'] as int));
+
+      fraudSummary = {
+        'suspects': suspects,
+        'critical_count': suspects.where((s) => s['tier'] == 'CRITICAL').length,
+        'moderate_count': suspects.where((s) => s['tier'] == 'MODERATE').length,
+        'total_events': totalEvents,
+      };
+    }
 
     return {
       'org': org,
@@ -703,17 +744,94 @@ class ManagerApiService {
     required String message,
     required String sender,
   }) async {
-    final resp = await http
-        .post(
-          Uri.parse('$_apiBaseUrl/api/broadcast'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'org_id': orgId, 'message': message.trim(), 'sender': sender}),
-        )
-        .timeout(const Duration(seconds: 12));
-    if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      throw Exception('Erreur envoi broadcast (${resp.statusCode})');
+    final cleanMsg = message.trim();
+    if (cleanMsg.isEmpty) {
+      throw Exception('Veuillez saisir un message avant de diffuser.');
     }
-    return Map<String, dynamic>.from(jsonDecode(resp.body));
+
+    // 1. Tenter l'API Backend Vercel (qui envoie le FCM Push + écrit Supabase)
+    try {
+      final resp = await http
+          .post(
+            Uri.parse('$_apiBaseUrl/api/broadcast'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'org_id': orgId,
+              'message': cleanMsg,
+              'sender': sender,
+              'urgent': true,
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        final decoded = Map<String, dynamic>.from(jsonDecode(resp.body));
+        final fcmObj = decoded['fcm'];
+        decoded['fcm_sent'] = (fcmObj is Map && fcmObj['sent'] == true) || decoded['fcm_sent'] == true;
+        return decoded;
+      }
+    } catch (_) {
+      // Fallback automatique Supabase si Vercel /api/broadcast renvoie 404 ou hors-ligne
+    }
+
+    // 2. Fallback direct Supabase REST (garantit la diffusion immédiate sur tous les téléphones)
+    final orgResp = await http
+        .get(
+          Uri.parse('$_supabaseUrl/rest/v1/pointage_organizations?id=eq.$orgId&select=id,security_config&limit=1'),
+          headers: _headers,
+        )
+        .timeout(const Duration(seconds: 8));
+    if (orgResp.statusCode != 200) {
+      throw Exception('Impossible de contacter Supabase (${orgResp.statusCode}).');
+    }
+    final rows = jsonDecode(orgResp.body) as List<dynamic>;
+    if (rows.isEmpty) {
+      throw Exception('Organisation introuvable.');
+    }
+    final rawSc = rows.first['security_config'];
+    final existingConfig = rawSc is Map ? Map<String, dynamic>.from(rawSc) : <String, dynamic>{};
+    final existingHistory = existingConfig['broadcast_history'] is List
+        ? List<dynamic>.from(existingConfig['broadcast_history'])
+        : <dynamic>[];
+
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final announcement = {
+      'id': 'bcast-${DateTime.now().microsecondsSinceEpoch}',
+      'message': cleanMsg,
+      'sender': sender,
+      'sent_at': nowIso,
+      'urgent': true,
+    };
+
+    final nextConfig = {
+      ...existingConfig,
+      'latest_broadcast': announcement,
+      'broadcast_history': [announcement, ...existingHistory].take(15).toList(),
+    };
+
+    final patchResp = await http
+        .patch(
+          Uri.parse('$_supabaseUrl/rest/v1/pointage_organizations?id=eq.$orgId'),
+          headers: _headers,
+          body: jsonEncode({'security_config': nextConfig}),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (patchResp.statusCode < 200 || patchResp.statusCode >= 300) {
+      throw Exception('Erreur enregistrement annonce (${patchResp.statusCode}).');
+    }
+
+    await recordAuditEvent(
+      orgId: orgId,
+      eventType: 'EMERGENCY_BROADCAST_SENT',
+      severity: 'WARNING',
+      details: {'broadcast_id': announcement['id'], 'message_preview': cleanMsg},
+    );
+
+    return {
+      'success': true,
+      'delivery_mode': 'supabase_live_sync',
+      'fcm_sent': false,
+      'broadcast': announcement,
+    };
   }
 
   Future<void> updateSecurityConfig({
@@ -739,13 +857,31 @@ class ManagerApiService {
   }
 
   Future<String> downloadBackupJson(String orgId) async {
-    final resp = await http
-        .get(Uri.parse('$_apiBaseUrl/api/backup/export?org_id=${Uri.encodeQueryComponent(orgId)}'))
-        .timeout(const Duration(seconds: 20));
-    if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      throw Exception('Erreur export sauvegarde (${resp.statusCode})');
-    }
-    return resp.body;
+    try {
+      final resp = await http
+          .get(Uri.parse('$_apiBaseUrl/api/backup/export?org_id=${Uri.encodeQueryComponent(orgId)}'))
+          .timeout(const Duration(seconds: 12));
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        return resp.body;
+      }
+    } catch (_) {}
+
+    // Fallback direct Supabase si /api/backup/export est indisponible
+    final snap = await loadDashboardSnapshot(
+      orgId: orgId,
+      startDate: DateTime.now().subtract(const Duration(days: 90)),
+      endDate: DateTime.now(),
+    );
+    return const JsonEncoder.withIndent('  ').convert({
+      'exported_at': DateTime.now().toUtc().toIso8601String(),
+      'org_id': orgId,
+      'organization': snap['org'],
+      'establishments': snap['sites'],
+      'employees': snap['employees'],
+      'schedules': snap['schedules'],
+      'logs_90d': snap['logs'],
+      'justifications': snap['justifications'],
+    });
   }
 
   static String generateCanonicalOrgCode(String orgName) {

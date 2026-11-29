@@ -178,6 +178,31 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                 ],
               ),
               const Text('Apparaît instantanément sur tous les téléphones des collaborateurs (même écran verrouillé).', style: TextStyle(color: Color(0xFF64748B), fontSize: 11.5)),
+              if (_secConfig['latest_broadcast'] is Map) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFBFDBFE)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Dernière alerte active', style: TextStyle(color: Color(0xFF1D4ED8), fontWeight: FontWeight.w900, fontSize: 10.5)),
+                      const SizedBox(height: 2),
+                      Text(
+                        '« ${(_secConfig['latest_broadcast'] as Map)['message'] ?? ''} »',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Color(0xFF1E293B), fontSize: 11.5, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: msgCtrl,
@@ -206,7 +231,8 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                               sender: _session.managerName,
                             );
                             if (ctx.mounted) Navigator.pop(ctx);
-                            _toast(res['fcm_sent'] == true ? '✓ Alerte Push FCM envoyée à toute l\'équipe !' : '✓ Annonce diffusée (polling actif).');
+                            _toast(res['fcm_sent'] == true ? '✓ Alerte Push FCM envoyée à toute l\'équipe !' : '✓ Annonce enregistrée & diffusée en direct sur le Cloud !');
+                            await _loadData(silent: true);
                           } catch (e) {
                             setSheet(() => sending = false);
                             _toast(e.toString());
