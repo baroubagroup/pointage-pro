@@ -32,19 +32,19 @@ export async function GET(request: NextRequest) {
     app: {
       name: 'Watillo (Application Collaborateur Android)',
       package: 'com.barouba.pointage_mobile',
-      currentVersion: '1.1.0',
-      versionCode: 11,
-      minSupportedVersion: '1.0.0',
-      isUpdateRequired: false,
+      currentVersion: '1.2.0',
+      versionCode: 12,
+      minSupportedVersion: '1.2.0',
+      isUpdateRequired: true,
       releaseDate: '2026-11-29',
       apkDownloadUrl: `${baseUrl}/api/app/download?app=employe`,
       apkDirectUrl: `${baseUrl}/apk/watillo-employe.apk`,
       changelog: [
+        'Bouclier Anti-Fraude GPS natif 6 couches (Fake GPS, Root/Magisk, LSPosed, Frida, émulateurs)',
+        'Vérification matérielle GNSS brute + divergence GPS/Réseau + détection téléportation',
+        'Enforcement strict du Wi-Fi BSSID d\'établissement selon la politique de sécurité',
         'Canal push Android dédié pointagepro_urgent_alerts + annonces défilables',
-        'Adaptation automatique aux couloirs horaires (avec ou sans pause) & Jours Spéciaux',
-        'Réception en direct des Missions & Activités Terrain ponctuelles',
-        'Reconnaissance faciale ML Kit hors-ligne optimisée & bouton empreinte vivant',
-        'Synchronisation hors-ligne WGS84 & vérification multi-réseaux'
+        'Missions terrain ponctuelles, couloirs horaires dynamiques & reconnaissance faciale ML Kit'
       ]
     },
     managerApp: {

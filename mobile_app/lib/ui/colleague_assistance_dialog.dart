@@ -165,23 +165,32 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
         _scanStatusText = "Concordance faciale certifiée (${verification.confidenceScore.toStringAsFixed(1)}%)\nValidation du pointage...";
       });
 
-      // 3. Position satellite sécurisée
-      Position position = await _securityService.getCurrentSecurePosition();
+      // 3. Position satellite sécurisée (Bouclier Anti-Fraude multi-couches)
       final device = await _securityService.getDeviceMetadata();
-      String? currentBssid = await _securityService.getConnectedWifiBssid();
-
-      if (position.isMocked) {
+      final String? currentBssid = await _securityService.getConnectedWifiBssid();
+      late VerifiedLocationResult verifiedLoc;
+      try {
+        verifiedLoc = await _securityService.getVerifiedSecurePosition(
+          deepScan: true,
+          hardBlock: true,
+        );
+      } on SecurityViolationException catch (secEx) {
         _syncService.reportFraudSuspicion(
           orgId: widget.currentSession.orgId,
           orgCode: widget.currentSession.orgCode,
           employeeId: widget.currentSession.id,
           employeeName: widget.currentSession.fullName,
-          reasonCode: 'MOCK_GPS_DETECTED',
+          reasonCode: secEx.reasonCode,
           deviceId: device.deviceId,
-          details: {'context': 'colleague_assistance', 'colleague_id': colleagueId},
+          details: {
+            'context': 'colleague_assistance',
+            'colleague_id': colleagueId,
+            ...secEx.details,
+          },
         );
-        throw Exception("Position GPS simulée (Fake GPS) détectée. Pointage bloqué.");
+        throw Exception(secEx.message);
       }
+      final Position position = verifiedLoc.position;
 
       // 4. Création du pointage pour le collègue
       PunchModel assistedPunch = PunchModel(
@@ -197,7 +206,12 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
         deviceId: device.deviceId,
         deviceModel: "${device.model} (Assistance par ${widget.currentSession.fullName})",
         wifiBssid: currentBssid,
-        flagReasons: ["ASSISTANCE_DEPANNAGE", "MLKIT_FACE_MATCH_${verification.confidenceScore.round()}", "SANS_STOCKAGE_PHOTO"],
+        flagReasons: <String>{
+          "ASSISTANCE_DEPANNAGE",
+          "MLKIT_FACE_MATCH_${verification.confidenceScore.round()}",
+          "SANS_STOCKAGE_PHOTO",
+          ...verifiedLoc.verifiedFlags,
+        }.toList(),
       );
 
       // 5. Enregistrement en base avec flag d'assistance

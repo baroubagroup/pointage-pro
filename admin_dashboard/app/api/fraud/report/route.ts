@@ -7,11 +7,17 @@ export const dynamic = 'force-dynamic';
 
 const RISK_POINTS: Record<string, { points: number; label: string }> = {
   MOCK_GPS_DETECTED: { points: 60, label: 'Faux GPS (Mock Location) détecté' },
+  FAKE_GPS_APP_INSTALLED: { points: 70, label: 'Application Fake GPS / Spoofer détectée sur le téléphone' },
+  ROOT_HOOK_DETECTED: { points: 80, label: 'Téléphone rooté ou module Magisk/LSPosed/Frida détecté' },
+  EMULATOR_DETECTED: { points: 70, label: 'Émulateur Android détecté (appareil non physique)' },
+  GPS_NETWORK_DIVERGENCE: { points: 65, label: 'Divergence majeure entre puce GPS et antennes réseau' },
+  GNSS_SPOOF_ANOMALY: { points: 60, label: 'Signal GNSS synthétique figé détecté (0 satellite)' },
+  TELEPORT_SPEED_ANOMALY: { points: 65, label: 'Téléportation GPS impossible détectée' },
   MULTI_ACCOUNT_DEVICE_ATTEMPT: { points: 50, label: 'Tentative multi-comptes sur téléphone verrouillé' },
   FACE_MISMATCH_ASSISTED: { points: 35, label: 'Échec vérification Face ID (assistance collègue)' },
   LATE_CHECKOUT_SUSPICION: { points: 35, label: 'Départ anormalement tardif (> +30 min après fin prévue)' },
   OUT_OF_GEOFENCE_ATTEMPT: { points: 20, label: 'Tentative de pointage hors périmètre GPS' },
-  WIFI_BSSID_MISMATCH: { points: 15, label: 'Wi-Fi entreprise requis non détecté' },
+  WIFI_BSSID_MISMATCH: { points: 25, label: 'Wi-Fi entreprise requis non détecté' },
 };
 
 function evaluateFraudTier(totalScore: number, occurrences: number): 'LOW' | 'MODERATE' | 'CRITICAL' {

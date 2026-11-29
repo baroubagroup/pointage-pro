@@ -27,13 +27,13 @@ class AppUpdateInfo {
   factory AppUpdateInfo.fromJson(Map<String, dynamic> json) {
     final app = json['app'] as Map<String, dynamic>? ?? {};
     return AppUpdateInfo(
-      latestVersion: app['currentVersion'] as String? ?? '1.1.0',
-      versionCode: app['versionCode'] as int? ?? 11,
+      latestVersion: app['currentVersion'] as String? ?? '1.2.0',
+      versionCode: app['versionCode'] as int? ?? 12,
       minSupportedVersion: app['minSupportedVersion'] as String? ?? '1.0.0',
       isUpdateRequired: app['isUpdateRequired'] as bool? ?? false,
-      releaseDate: app['releaseDate'] as String? ?? '2026-11-22',
-      apkDownloadUrl: app['apkDownloadUrl'] as String? ?? 'http://192.168.11.106:3000/api/app/download',
-      apkDirectUrl: app['apkDirectUrl'] as String? ?? 'http://192.168.11.106:3000/apk/pointagepro-enterprise-v1.1.0.apk',
+      releaseDate: app['releaseDate'] as String? ?? '2026-11-29',
+      apkDownloadUrl: app['apkDownloadUrl'] as String? ?? 'https://pointage-pro.vercel.app/api/app/download?app=employe',
+      apkDirectUrl: app['apkDirectUrl'] as String? ?? 'https://pointage-pro.vercel.app/apk/watillo-employe.apk',
       changelog: (app['changelog'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [],
     );
   }
@@ -44,8 +44,8 @@ class UpdateService {
   factory UpdateService() => _instance;
   UpdateService._internal();
 
-  static const String currentAppVersion = "1.1.0";
-  static const int currentVersionCode = 11;
+  static const String currentAppVersion = "1.2.0";
+  static const int currentVersionCode = 12;
 
   // URL du serveur Next.js + Bootstrap GitHub universel (joignable même hors Wi-Fi local)
   static const String defaultUpdateServerUrl = "http://192.168.11.106:3000/api/app/version";

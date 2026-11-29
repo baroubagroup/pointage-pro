@@ -234,7 +234,7 @@ class OfflineSyncService {
     final encodedToken = Uri.encodeQueryComponent(cleanToken);
     // 1. Recherche de l'employé dans Supabase avec établissement, organisation et planning
     Uri buildUrl() => Uri.parse(
-      "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code,security_config),pointage_establishments(id,name,latitude,longitude,radius_meters),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&or=(enrollment_token.eq.$encodedToken,enrollment_token.ilike.%25$encodedToken%25)&limit=1"
+      "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code,security_config),pointage_establishments(id,name,latitude,longitude,radius_meters,wifi_ssid,wifi_bssids),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&or=(enrollment_token.eq.$encodedToken,enrollment_token.ilike.%25$encodedToken%25)&limit=1"
     );
 
     late http.Response response;
@@ -398,7 +398,7 @@ class OfflineSyncService {
 
     // 2. Recherche du collaborateur/élève (par matricule/jeton, ou par appareil déjà enregistré)
     const empSelect =
-        "*,pointage_establishments(id,name,latitude,longitude,radius_meters),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)";
+        "*,pointage_establishments(id,name,latitude,longitude,radius_meters,wifi_ssid,wifi_bssids),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)";
     List<dynamic> empList = [];
 
     if (cleanMat.isNotEmpty) {
@@ -622,6 +622,10 @@ class OfflineSyncService {
         ? (secCfg['missions'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
         : <Map<String, dynamic>>[];
 
+    final List<String> allowedWifiBssids = _extractNormalizedBssids(estData);
+    _cachedAllowedWifiBssids = allowedWifiBssids;
+    setMetaValue('site_wifi_bssids', jsonEncode(allowedWifiBssids));
+
     final lunchStartRaw = (schedData?['lunch_start'] as String? ?? '').trim();
     final lunchEndRaw = (schedData?['lunch_end'] as String? ?? '').trim();
     final rawCategory = (schedData?['category'] as String?)?.trim();
@@ -671,7 +675,7 @@ class OfflineSyncService {
   Future<EmployeeSession?> refreshSessionFromCloud(EmployeeSession current) async {
     try {
       final Uri url = Uri.parse(
-        "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code,security_config),pointage_establishments(id,name,latitude,longitude,radius_meters),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&id=eq.${current.id}&limit=1",
+        "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code,security_config),pointage_establishments(id,name,latitude,longitude,radius_meters,wifi_ssid,wifi_bssids),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&id=eq.${current.id}&limit=1",
       );
       final resp = await http.get(url, headers: _headers).timeout(const Duration(seconds: 7));
       if (resp.statusCode == 200) {
@@ -700,7 +704,7 @@ class OfflineSyncService {
   Future<EmployeeSession?> checkReverseEnrollment(String deviceId) async {
     try {
       final Uri url = Uri.parse(
-        "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code,security_config),pointage_establishments(id,name,latitude,longitude,radius_meters),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&bound_device_id=eq.$deviceId&is_enrolled=eq.true&limit=1"
+        "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code,security_config),pointage_establishments(id,name,latitude,longitude,radius_meters,wifi_ssid,wifi_bssids),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&bound_device_id=eq.$deviceId&is_enrolled=eq.true&limit=1"
       );
       final response = await http.get(url, headers: _headers);
       if (response.statusCode == 200) {
@@ -1520,11 +1524,32 @@ class OfflineSyncService {
 
     // Fallback direct Supabase si l'API Next.js distante retourne 404 ou est injoignable
     try {
-      final int delta = reasonCode == 'MOCK_GPS_DETECTED'
-          ? 60
-          : (reasonCode == 'MULTI_ACCOUNT_DEVICE_ATTEMPT'
-              ? 50
-              : (reasonCode == 'LATE_CHECKOUT_SUSPICION' || reasonCode == 'FACE_MISMATCH_ASSISTED' ? 35 : 20));
+      const Map<String, int> riskPointsMap = {
+        'MOCK_GPS_DETECTED': 60,
+        'FAKE_GPS_APP_INSTALLED': 70,
+        'ROOT_HOOK_DETECTED': 80,
+        'EMULATOR_DETECTED': 70,
+        'GPS_NETWORK_DIVERGENCE': 65,
+        'GNSS_SPOOF_ANOMALY': 60,
+        'TELEPORT_SPEED_ANOMALY': 65,
+        'MULTI_ACCOUNT_DEVICE_ATTEMPT': 50,
+        'LATE_CHECKOUT_SUSPICION': 35,
+        'FACE_MISMATCH_ASSISTED': 35,
+        'WIFI_BSSID_MISMATCH': 25,
+      };
+      const Map<String, String> riskLabelsMap = {
+        'MOCK_GPS_DETECTED': 'Position GPS simulée (Fake GPS)',
+        'FAKE_GPS_APP_INSTALLED': 'Application de trucage GPS détectée',
+        'ROOT_HOOK_DETECTED': 'Appareil rooté ou framework de hook (Magisk/LSPosed/Frida)',
+        'EMULATOR_DETECTED': 'Émulateur Android détecté',
+        'GPS_NETWORK_DIVERGENCE': 'Incohérence majeure GPS satellite vs réseau GSM/Wi-Fi',
+        'GNSS_SPOOF_ANOMALY': 'Anomalie matérielle GNSS (signal synthétique figé)',
+        'TELEPORT_SPEED_ANOMALY': 'Saut spatial impossible (téléportation GPS)',
+        'LATE_CHECKOUT_SUSPICION': 'Départ anormalement tardif (> +30 min après fin prévue)',
+        'FACE_MISMATCH_ASSISTED': 'Échec vérification faciale assistée',
+        'WIFI_BSSID_MISMATCH': 'Wi-Fi entreprise requis non détecté',
+      };
+      final int delta = riskPointsMap[reasonCode] ?? 20;
       final String severity = delta >= 50 ? 'CRITICAL' : 'WARNING';
       await http.post(
         Uri.parse("$_supabaseUrl/rest/v1/pointage_audit_logs"),
@@ -1540,9 +1565,7 @@ class OfflineSyncService {
             'employee_id': employeeId,
             'employee_name': employeeName,
             'reason_code': reasonCode,
-            'reason_label': reasonCode == 'LATE_CHECKOUT_SUSPICION'
-                ? 'Départ anormalement tardif (> +30 min après fin prévue)'
-                : reasonCode,
+            'reason_label': riskLabelsMap[reasonCode] ?? reasonCode,
             'score_delta': delta,
             'tier': severity == 'CRITICAL' ? 'CRITICAL' : 'MODERATE',
             if (deviceId != null) 'device_id': deviceId,
@@ -1552,6 +1575,48 @@ class OfflineSyncService {
       ).timeout(const Duration(seconds: 6));
     } catch (_) {}
     return null;
+  }
+
+  List<String>? _cachedAllowedWifiBssids;
+
+  static List<String> _extractNormalizedBssids(dynamic estData) {
+    if (estData is! Map) return const [];
+    final Set<String> out = <String>{};
+    final dynamic single = estData['wifi_bssid'];
+    if (single is String && single.trim().isNotEmpty) {
+      out.add(single.trim().replaceAll('-', ':').toUpperCase());
+    }
+    final dynamic list = estData['wifi_bssids'];
+    if (list is List) {
+      for (final item in list) {
+        if (item is String && item.trim().isNotEmpty) {
+          out.add(item.trim().replaceAll('-', ':').toUpperCase());
+        }
+      }
+    }
+    return out.toList();
+  }
+
+  /// Retourne la liste normalisée (MAJUSCULES, format XX:XX:...) des BSSID Wi-Fi autorisés pour le site.
+  Future<List<String>> getAllowedSiteWifiBssids() async {
+    if (_cachedAllowedWifiBssids != null) {
+      return _cachedAllowedWifiBssids!;
+    }
+    try {
+      final raw = await getMetaValue('site_wifi_bssids');
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          _cachedAllowedWifiBssids = decoded
+              .whereType<String>()
+              .map((s) => s.trim().replaceAll('-', ':').toUpperCase())
+              .where((s) => s.isNotEmpty)
+              .toList();
+          return _cachedAllowedWifiBssids!;
+        }
+      }
+    } catch (_) {}
+    return const [];
   }
 }
 

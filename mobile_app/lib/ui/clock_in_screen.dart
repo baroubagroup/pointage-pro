@@ -41,12 +41,14 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
   bool _isLoading = false;
   int _pendingSyncCount = 0;
 
-  // Radar GPS & Wi-Fi dynamique
+  // Radar GPS & Wi-Fi dynamique + Bouclier Anti-Fraude
   double _distanceToSiteMeters = 18.0;
   bool _isInGeofence = true;
   bool _gpsReady = false;
   String? _wifiBssid;
   String? _localPhotoPath;
+  String? _securityViolationReason;
+  String? _securityViolationCode;
 
   // Timeline 4 Temps & State Machine
   DayWorkState _workState = DayWorkState.notArrived;
@@ -97,6 +99,7 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
 
     _refreshDayFSM();
     _loadLocalPhoto();
+    _securityService.startAntiFraudMonitoring();
     _startLiveGpsTracking();
     _verifyDeviceLinkActive();
     _deviceBindingTimer = Timer.periodic(const Duration(seconds: 12), (_) {
@@ -173,6 +176,7 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
     _gpsDistanceTimer.cancel();
     _deviceBindingTimer.cancel();
     _pulseController.dispose();
+    _securityService.stopAntiFraudMonitoring();
     super.dispose();
   }
 
@@ -186,14 +190,18 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
 
   Future<void> _updateGpsDistance() async {
     try {
-      Position pos = await _securityService.getCurrentSecurePosition();
-      
+      final verified = await _securityService.getVerifiedSecurePosition(
+        deepScan: false,
+        hardBlock: true,
+      );
+      final Position pos = verified.position;
+
       // Coordonnées cibles (Mission ponctuelle du jour si active, sinon site permanent)
       final double siteLat = widget.session.effectiveLatToday;
       final double siteLng = widget.session.effectiveLngToday;
       final double radius = widget.session.effectiveRadiusToday;
 
-      double dist = Geolocator.distanceBetween(
+      final double dist = Geolocator.distanceBetween(
         pos.latitude,
         pos.longitude,
         siteLat,
@@ -203,6 +211,8 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
       final bssid = await _securityService.getConnectedWifiBssid();
       if (mounted) {
         setState(() {
+          _securityViolationReason = null;
+          _securityViolationCode = null;
           // Lissage exponentiel (Moving Average) pour amortir la gigue des satellites
           if (_distanceToSiteMeters == 18.0 || !_gpsReady) {
             _distanceToSiteMeters = dist;
@@ -214,11 +224,24 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
           _wifiBssid = bssid;
         });
       }
+    } on SecurityViolationException catch (secEx) {
+      if (mounted) {
+        setState(() {
+          _securityViolationReason = secEx.message;
+          _securityViolationCode = secEx.reasonCode;
+          _isInGeofence = false;
+          _gpsReady = true;
+        });
+      }
     } catch (e) {
       // Conserver la dernière mesure connue en cas d'atténuation du signal GPS en intérieur
       if (mounted) {
         setState(() {
-          _isInGeofence = _distanceToSiteMeters <= widget.session.effectiveRadiusToday;
+          if (_securityViolationReason == null) {
+            _isInGeofence = _distanceToSiteMeters <= widget.session.effectiveRadiusToday;
+          } else {
+            _isInGeofence = false;
+          }
           _gpsReady = true;
         });
       }
@@ -592,6 +615,58 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
 
   /// Exécution du pointage avec contrôles de sécurité réels
   Future<void> _triggerPunch(PunchType type) async {
+    // 0. Bouclier Anti-Fraude immédiat : si une anomalie active a été détectée par la sonde, on re-vérifie à la volée avant même le géofencing
+    if (_securityViolationReason != null) {
+      setState(() => _isLoading = true);
+      try {
+        final precheck = await _securityService.getVerifiedSecurePosition(
+          deepScan: true,
+          hardBlock: true,
+        );
+        final dist = Geolocator.distanceBetween(
+          precheck.position.latitude,
+          precheck.position.longitude,
+          widget.session.effectiveLatToday,
+          widget.session.effectiveLngToday,
+        );
+        if (mounted) {
+          setState(() {
+            _securityViolationReason = null;
+            _securityViolationCode = null;
+            _distanceToSiteMeters = dist;
+            _isInGeofence = dist <= widget.session.effectiveRadiusToday;
+            _isLoading = false;
+          });
+        }
+      } on SecurityViolationException catch (secEx) {
+        final dev = await _securityService.getDeviceMetadata();
+        _syncService.reportFraudSuspicion(
+          orgId: widget.session.orgId,
+          orgCode: widget.session.orgCode,
+          employeeId: widget.session.id,
+          employeeName: widget.session.fullName,
+          reasonCode: secEx.reasonCode,
+          deviceId: dev.deviceId,
+          details: {
+            'punch_type': type.name,
+            ...secEx.details,
+          },
+        );
+        if (mounted) {
+          setState(() {
+            _securityViolationReason = secEx.message;
+            _securityViolationCode = secEx.reasonCode;
+            _isInGeofence = false;
+            _isLoading = false;
+          });
+          await _showSecurityViolationDialog(secEx.reasonCode, secEx.message, secEx.details);
+        }
+        return;
+      } catch (_) {
+        if (mounted) setState(() => _isLoading = false);
+      }
+    }
+
     // 1. Contrôle du géofencing + remontée suspicion palier
     final maxRadius = widget.session.effectiveRadiusToday;
     if (!_isInGeofence && _distanceToSiteMeters > maxRadius) {
@@ -666,38 +741,94 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
         }
       }
 
-      // 4. Capture GPS satellite certifiée
-      Position position = await _securityService.getCurrentSecurePosition();
+      // 4. Capture GPS satellite & intégrité native multi-couches (Raw LocationManager, GNSS, Root/Hook, Divergence)
+      final bool hardBlockMockGps = secConfig['hard_block_mock_gps'] != false;
+      final verifiedLoc = await _securityService.getVerifiedSecurePosition(
+        deepScan: true,
+        hardBlock: hardBlockMockGps,
+      );
+      final Position position = verifiedLoc.position;
       final device = await _securityService.getDeviceMetadata();
-      String? currentBssid = await _securityService.getConnectedWifiBssid();
+      final String? currentBssid = await _securityService.getConnectedWifiBssid();
+      final activeMission = widget.session.activeMissionForDate(now);
 
-      if (position.isMocked) {
+      final double verifiedDistance = Geolocator.distanceBetween(
+        position.latitude,
+        position.longitude,
+        widget.session.effectiveLatToday,
+        widget.session.effectiveLngToday,
+      );
+      _distanceToSiteMeters = verifiedDistance;
+      if (verifiedDistance > maxRadius) {
         _syncService.reportFraudSuspicion(
           orgId: widget.session.orgId,
           orgCode: widget.session.orgCode,
           employeeId: widget.session.id,
           employeeName: widget.session.fullName,
-          reasonCode: 'MOCK_GPS_DETECTED',
+          reasonCode: 'OUT_OF_GEOFENCE_ATTEMPT',
           deviceId: device.deviceId,
-          details: {'punch_type': type.name, 'accuracy': position.accuracy},
+          details: {
+            'distance_meters': verifiedDistance.round(),
+            'max_radius_meters': maxRadius.round(),
+            'punch_type': type.name,
+          },
         );
-        _showSnackbar("Position GPS simulée (Fake GPS) détectée. Pointage bloqué et signalé.", isError: true);
-        setState(() => _isLoading = false);
+        if (mounted) {
+          setState(() {
+            _isInGeofence = false;
+            _isLoading = false;
+          });
+          _showOutOfZoneDialog();
+        }
         return;
+      }
+
+      // 4b. Enforcement strict du Wi-Fi BSSID si exigé par l'organisation (hors mission terrain)
+      final bool requireWifiBssid = secConfig['require_wifi_bssid'] == true;
+      if (requireWifiBssid && activeMission == null) {
+        final List<String> allowedBssids = await _syncService.getAllowedSiteWifiBssids();
+        if (allowedBssids.isNotEmpty && !SecurityService.isWifiBssidAuthorized(currentBssid, allowedBssids)) {
+          final String normalizedCurrent = SecurityService.normalizeWifiBssid(currentBssid ?? '');
+          _syncService.reportFraudSuspicion(
+            orgId: widget.session.orgId,
+            orgCode: widget.session.orgCode,
+            employeeId: widget.session.id,
+            employeeName: widget.session.fullName,
+            reasonCode: 'WIFI_BSSID_MISMATCH',
+            deviceId: device.deviceId,
+            details: {
+              'punch_type': type.name,
+              'detected_bssid': normalizedCurrent.isEmpty ? 'AUCUN' : normalizedCurrent,
+              'expected_bssids': allowedBssids,
+            },
+          );
+          if (mounted) {
+            setState(() => _isLoading = false);
+            await _showSecurityViolationDialog(
+              'WIFI_BSSID_MISMATCH',
+              normalizedCurrent.isEmpty
+                  ? "L'établissement exige d'être connecté au réseau Wi-Fi du site pour valider le pointage."
+                  : "Le réseau Wi-Fi détecté ($normalizedCurrent) ne correspond pas aux bornes autorisées de l'établissement.",
+              {'detected_bssid': normalizedCurrent, 'expected_bssids': allowedBssids},
+            );
+          }
+          return;
+        }
       }
 
       // 5. Détection réelle des retards (arrivée) et départs tardifs (> +30 min après fin prévue)
       bool isLate = false;
       int lateMin = 0;
       bool isLateCheckoutSuspicion = false;
-      final activeMission = widget.session.activeMissionForDate(now);
-      final List<String> flags = [
+      final List<String> flags = <String>{
         "GPS_CONFIRMED",
         "HORLOGE_UTC_OK",
         "FSM_STRICT",
+        ...verifiedLoc.verifiedFlags,
+        if (currentBssid != null && currentBssid.isNotEmpty) "WIFI_BSSID_OK",
         if (activeMission != null && activeMission['id'] != null) "MISSION_${activeMission['id']}",
         if (activeMission != null && activeMission['title'] != null) "MISSION_NAME:${activeMission['title']}",
-      ];
+      }.toList();
 
       if (type == PunchType.checkIn && eff.isWorkingDay && !eff.isDepartureOnly) {
         final limitMinutes = startMinutes + eff.toleranceMinutes;
@@ -762,11 +893,111 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
       } else {
         _showSuccessDialog(punch, isLate: isLate, lateMinutes: lateMin);
       }
+    } on SecurityViolationException catch (secEx) {
+      final dev = await _securityService.getDeviceMetadata();
+      _syncService.reportFraudSuspicion(
+        orgId: widget.session.orgId,
+        orgCode: widget.session.orgCode,
+        employeeId: widget.session.id,
+        employeeName: widget.session.fullName,
+        reasonCode: secEx.reasonCode,
+        deviceId: dev.deviceId,
+        details: {
+          'punch_type': type.name,
+          ...secEx.details,
+        },
+      );
+      if (mounted) {
+        setState(() {
+          _securityViolationReason = secEx.message;
+          _securityViolationCode = secEx.reasonCode;
+          _isInGeofence = false;
+          _isLoading = false;
+        });
+        await _showSecurityViolationDialog(secEx.reasonCode, secEx.message, secEx.details);
+      }
     } catch (e) {
       _showSnackbar(e.toString().replaceAll("Exception: ", ""), isError: true);
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _showSecurityViolationDialog(
+    String code,
+    String message,
+    Map<String, dynamic> details,
+  ) async {
+    final List<dynamic>? spoofApps = details['spoofer_packages'] is List ? details['spoofer_packages'] as List<dynamic> : null;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Row(
+          children: [
+            Icon(Icons.gpp_bad_rounded, color: Color(0xFFDC2626), size: 26),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                "Alerte Sécurité Anti-Fraude",
+                style: TextStyle(color: Color(0xFF991B1B), fontSize: 16, fontWeight: FontWeight.w900),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFFECACA)),
+              ),
+              child: Text(
+                "Code blocage : $code",
+                style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 11, fontWeight: FontWeight.w800),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              message,
+              style: const TextStyle(color: Color(0xFF334155), fontSize: 13, height: 1.45, fontWeight: FontWeight.w600),
+            ),
+            if (spoofApps != null && spoofApps.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                "Applications à désinstaller :\n• ${spoofApps.take(4).join('\n• ')}",
+                style: const TextStyle(color: Color(0xFF991B1B), fontSize: 11.5, fontWeight: FontWeight.w700),
+              ),
+            ],
+            const SizedBox(height: 10),
+            const Text(
+              "Cet incident a été journalisé et remonté à votre direction. Désactivez ou désinstallez tout outil de simulation GPS puis réessayez.",
+              style: TextStyle(color: Color(0xFF64748B), fontSize: 11.5, height: 1.35),
+            ),
+          ],
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _updateGpsDistance();
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            child: const Text("Compris & Revérifier"),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _showLateCheckoutNeutralDialog(PunchModel punch) async {
@@ -1046,6 +1277,10 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 108),
               child: Column(
                 children: [
+                  if (_securityViolationReason != null) ...[
+                    _buildSecurityAlertBanner(),
+                    const SizedBox(height: 10),
+                  ],
                   _buildCompactClockAndZoneBanner(timeStr),
                   if (widget.session.activeMissionForDate(_currentTime) != null) ...[
                     const SizedBox(height: 10),
@@ -1599,6 +1834,76 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
     );
   }
 
+  Widget _buildSecurityAlertBanner() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF1F2),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFFDA4AF), width: 1.4),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFFE11D48).withValues(alpha: 0.10),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: const Color(0xFFDC2626),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(Icons.gpp_bad_rounded, color: Colors.white, size: 18),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  "BOUCLIER ANTI-FRAUDE : POINTAGE BLOQUÉ",
+                  style: TextStyle(
+                    color: Color(0xFF991B1B),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  _securityViolationReason ?? "Anomalie de sécurité GPS détectée.",
+                  style: const TextStyle(
+                    color: Color(0xFF881337),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1.35,
+                  ),
+                ),
+                if (_securityViolationCode != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    "Signalement actif : $_securityViolationCode",
+                    style: const TextStyle(
+                      color: Color(0xFFBE123C),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildBentoThumbPunchCard() {
     String badgeText;
     String actionTitle;
@@ -1608,7 +1913,14 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
     Color badgeFg;
     PunchType punchType;
 
-    if (!_isInGeofence) {
+    final bool hasSecViolation = _securityViolationReason != null;
+
+    if (hasSecViolation) {
+      badgeText = "BOUCLIER ANTI-FRAUDE ACTIF";
+      badgeBg = const Color(0xFFFFF1F2);
+      badgeBorder = const Color(0xFFFDA4AF);
+      badgeFg = const Color(0xFF991B1B);
+    } else if (!_isInGeofence) {
       badgeText = "RAPPROCHEZ-VOUS DU SITE";
       badgeBg = const Color(0xFFFFF1F2);
       badgeBorder = const Color(0xFFFECDD3);
@@ -1671,12 +1983,21 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
         break;
     }
 
-    final Color sensorBorder = !_isInGeofence
-        ? const Color(0xFFF43F5E)
-        : (_workState == DayWorkState.completed ? const Color(0xFF64748B) : const Color(0xFF1D4ED8));
-    final Color sensorTint = !_isInGeofence
-        ? const Color(0xFFF43F5E)
-        : (_workState == DayWorkState.completed ? const Color(0xFF64748B) : const Color(0xFF2563EB));
+    if (hasSecViolation) {
+      actionTitle = "Signal GPS Bloqué (Sécurité)";
+      shortLabel = "BLOQUÉ";
+    }
+
+    final Color sensorBorder = hasSecViolation
+        ? const Color(0xFFDC2626)
+        : (!_isInGeofence
+            ? const Color(0xFFF43F5E)
+            : (_workState == DayWorkState.completed ? const Color(0xFF64748B) : const Color(0xFF1D4ED8)));
+    final Color sensorTint = hasSecViolation
+        ? const Color(0xFFDC2626)
+        : (!_isInGeofence
+            ? const Color(0xFFF43F5E)
+            : (_workState == DayWorkState.completed ? const Color(0xFF64748B) : const Color(0xFF2563EB)));
 
     return Container(
       width: double.infinity,

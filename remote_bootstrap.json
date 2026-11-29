@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updated_at": "2026-11-29T16:45:00Z",
+  "updated_at": "2026-11-29T18:00:00Z",
   "supabase_url": "https://ylrnxuphtaoazlhlmnsd.supabase.co",
   "supabase_anon_key": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlscm54dXBodGFvYXpsaGxtbnNkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYzMDc3NDgsImV4cCI6MjEwMTg4Mzc0OH0._F9Kr-vgD_nahWhVfYJDhP8xRhDw_HyukIHWw5yOC8g",
   "api_base_url": "https://pointage-pro.vercel.app",
@@ -13,18 +13,18 @@
   "app": {
     "name": "Watillo (Application Collaborateur)",
     "package": "com.barouba.pointage_mobile",
-    "currentVersion": "1.1.0",
-    "versionCode": 11,
-    "minSupportedVersion": "1.0.0",
-    "isUpdateRequired": false,
+    "currentVersion": "1.2.0",
+    "versionCode": 12,
+    "minSupportedVersion": "1.2.0",
+    "isUpdateRequired": true,
     "releaseDate": "2026-11-29",
     "apkDownloadUrl": "https://pointage-pro.vercel.app/api/app/download?app=employe",
     "apkDirectUrl": "https://pointage-pro.vercel.app/apk/watillo-employe.apk",
     "changelog": [
-      "Notifications push urgent alerts avec canal Android dédié haute priorité",
-      "Annonces direction longues entièrement défilables (scroll fluide)",
-      "Reconnaissance faciale ML Kit optimisée (luminosité extérieure & assistance collègue)",
-      "Vérification de mise à jour résiliente multi-réseaux"
+      "Bouclier Anti-Fraude GPS natif Android 6 couches (Fake GPS, Root/Magisk, LSPosed, Frida, émulateurs)",
+      "Double contrôle matériel GNSS brut (LocationManager gps/network/fused + GnssStatus) et vitesse de téléportation",
+      "Enforcement strict du Wi-Fi BSSID d'établissement si exigé par l'organisation",
+      "Notifications push urgent alerts avec canal Android dédié & annonces défilables"
     ]
   },
   "managerApp": {
