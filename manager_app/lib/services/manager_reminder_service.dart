@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_10y.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
+import 'manager_api_service.dart';
 
 class ManagerReminderService {
   static final ManagerReminderService _instance = ManagerReminderService._internal();
@@ -190,7 +191,10 @@ class ManagerReminderService {
       if (a['event_type'] == 'FRAUD_SUSPICION') {
         final details = a['details'] is Map ? a['details'] as Map : {};
         final name = details['employee_name']?.toString() ?? a['actor_name']?.toString() ?? 'Agent';
-        final label = details['reason_label']?.toString() ?? details['reason_code']?.toString() ?? 'Anomalie détectée';
+        final label = ManagerApiService.translateFraudReason(
+          details['reason_code']?.toString(),
+          details['reason_label']?.toString(),
+        );
         await _plugin.show(
           id: (id.hashCode ^ 0x1357) & 0x7fffffff,
           title: 'Alerte Anti-Fraude — $name',

@@ -408,7 +408,7 @@ export default function LandingPage() {
                   />
                   <div>
                     <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-black uppercase tracking-wider">
-                      Application Dirigeant &amp; RH • v1.0.0
+                      Application Dirigeant &amp; RH • v1.1.0
                     </span>
                     <h3 className="text-2xl font-black text-white mt-1">Watillo Gérant</h3>
                     <p className="text-xs text-slate-400 font-mono">watillo-gerant.apk • Android 8+</p>

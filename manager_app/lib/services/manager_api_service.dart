@@ -41,6 +41,30 @@ class ManagerApiService {
   factory ManagerApiService() => _instance;
   ManagerApiService._internal();
 
+  /// Traduit tout code d'alerte anti-fraude (mobile_app v1.2+ / backend) en libellé lisible.
+  static String translateFraudReason(String? reasonCode, [String? reasonLabel]) {
+    final cleanLabel = reasonLabel?.trim() ?? '';
+    final cleanCode = (reasonCode ?? '').trim().toUpperCase();
+    if (cleanLabel.isNotEmpty && cleanLabel.toUpperCase() != cleanCode) {
+      return cleanLabel;
+    }
+    const labels = <String, String>{
+      'MOCK_GPS_DETECTED': 'Position GPS simulée (Fake GPS / Mock Location)',
+      'FAKE_GPS_APP_INSTALLED': 'Application Fake GPS / spoofer détectée sur le téléphone',
+      'ROOT_HOOK_DETECTED': 'Téléphone rooté ou hook détecté (Magisk / LSPosed / Frida)',
+      'EMULATOR_DETECTED': 'Émulateur Android détecté au pointage',
+      'GPS_NETWORK_DIVERGENCE': 'Incohérence majeure GPS satellite vs réseau GSM/Wi-Fi',
+      'GNSS_SPOOF_ANOMALY': 'Anomalie matérielle GNSS (signal synthétique figé)',
+      'TELEPORT_SPEED_ANOMALY': 'Téléportation GPS impossible détectée',
+      'WIFI_BSSID_MISMATCH': 'Wi-Fi entreprise requis non détecté',
+      'OUT_OF_GEOFENCE_ATTEMPT': 'Tentative de pointage hors du périmètre autorisé',
+      'LATE_CHECKOUT_SUSPICION': 'Départ anormalement tardif (> +30 min après fin prévue)',
+      'FACE_MISMATCH_ASSISTED': 'Échec de vérification faciale en pointage assisté',
+      'MULTI_ACCOUNT_DEVICE_ATTEMPT': 'Tentative multi-comptes sur un même téléphone',
+    };
+    return labels[cleanCode] ?? (cleanCode.isNotEmpty ? cleanCode : 'Anomalie de sécurité détectée');
+  }
+
   static const String _defaultSupabaseUrl = 'https://ylrnxuphtaoazlhlmnsd.supabase.co';
   static const String _defaultApiKey =
       'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlscm54dXBodGFvYXpsaGxtbnNkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYzMDc3NDgsImV4cCI6MjEwMTg4Mzc0OH0._F9Kr-vgD_nahWhVfYJDhP8xRhDw_HyukIHWw5yOC8g';
@@ -358,7 +382,10 @@ class ManagerApiService {
               'employee_name': d['employee_name']?.toString() ?? 'Collaborateur',
               'occurrences': 0,
               'total_score': 0,
-              'last_reason': d['reason_label']?.toString() ?? d['reason_code']?.toString() ?? '',
+              'last_reason': translateFraudReason(
+                d['reason_code']?.toString(),
+                d['reason_label']?.toString(),
+              ),
             });
         cur['occurrences'] = (cur['occurrences'] as int) + 1;
         cur['total_score'] = (cur['total_score'] as int) + ((d['score_delta'] as num?)?.toInt() ?? 20);

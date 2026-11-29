@@ -1,30 +1,37 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:watillo_gerant/main.dart';
+import 'package:watillo_gerant/services/manager_api_service.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('WatilloGerantApp login screen renders cleanly', (WidgetTester tester) async {
+    await tester.pumpWidget(const WatilloGerantApp());
+    expect(find.byType(WatilloGerantApp), findsOneWidget);
+  });
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+  test('ManagerApiService.translateFraudReason maps all 6 anti-fraud codes in French', () {
+    expect(
+      ManagerApiService.translateFraudReason('FAKE_GPS_APP_INSTALLED'),
+      contains('Fake GPS'),
+    );
+    expect(
+      ManagerApiService.translateFraudReason('ROOT_HOOK_DETECTED'),
+      contains('Magisk'),
+    );
+    expect(
+      ManagerApiService.translateFraudReason('GPS_NETWORK_DIVERGENCE'),
+      contains('réseau'),
+    );
+    expect(
+      ManagerApiService.translateFraudReason('GNSS_SPOOF_ANOMALY'),
+      contains('GNSS'),
+    );
+    expect(
+      ManagerApiService.translateFraudReason('TELEPORT_SPEED_ANOMALY'),
+      contains('Téléportation'),
+    );
+    expect(
+      ManagerApiService.translateFraudReason('MOCK_GPS_DETECTED', 'Label personnalisé backend'),
+      'Label personnalisé backend',
+    );
   });
 }

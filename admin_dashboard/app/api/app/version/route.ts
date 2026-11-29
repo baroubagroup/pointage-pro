@@ -50,18 +50,18 @@ export async function GET(request: NextRequest) {
     managerApp: {
       name: 'Watillo Gérant (Application Dirigeant Android)',
       package: 'com.barouba.watillo_gerant',
-      currentVersion: '1.0.0',
-      versionCode: 1,
+      currentVersion: '1.1.0',
+      versionCode: 2,
       minSupportedVersion: '1.0.0',
       releaseDate: '2026-11-29',
       apkDownloadUrl: `${baseUrl}/api/app/download?app=gerant`,
       apkDirectUrl: `${baseUrl}/apk/watillo-gerant.apk`,
       changelog: [
+        'Prise en charge complète des 6 couches d\'alertes anti-fraude GPS & Root/Hook en temps réel',
+        'Aperçu des annonces push défilable + diffusion FCM segmentée par site ou collaborateur',
         'Cockpit dirigeant temps réel + notifications push FCM dirigeant',
         'Extraction native de liens Google Maps pour Sites permanents & Missions terrain',
-        'Import Excel (.xlsx) & CSV universel avec mappage intelligent des colonnes',
-        'Diffusion d\'annonces push segmentées par site ou par collaborateur',
-        'Arbitrage des retards & exports RH Excel/PDF en 1 clic'
+        'Import Excel (.xlsx) & CSV universel avec mappage intelligent des colonnes'
       ]
     },
     serverTimeUtc: new Date().toISOString()

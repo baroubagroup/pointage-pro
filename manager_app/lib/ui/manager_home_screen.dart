@@ -367,11 +367,14 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                             style: const TextStyle(color: Color(0xFF1D4ED8), fontWeight: FontWeight.w900, fontSize: 10.5),
                           ),
                           const SizedBox(height: 2),
-                          Text(
-                            '« ${(_secConfig['latest_broadcast'] as Map)['message'] ?? ''} »',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Color(0xFF1E293B), fontSize: 11.5, fontWeight: FontWeight.w600),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxHeight: 110),
+                            child: SingleChildScrollView(
+                              child: Text(
+                                '« ${(_secConfig['latest_broadcast'] as Map)['message'] ?? ''} »',
+                                style: const TextStyle(color: Color(0xFF1E293B), fontSize: 11.5, fontWeight: FontWeight.w600, height: 1.35),
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -478,8 +481,11 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                 onChanged: (v) => setSheet(() => reqBio = v),
               ),
               SwitchListTile(
-                title: const Text('Blocage Mock GPS', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
-                subtitle: const Text('Refus des fausses localisations GPS', style: TextStyle(fontSize: 11)),
+                title: const Text('Bouclier Anti-Fraude GPS 6 Couches', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                subtitle: const Text(
+                  'Bloque Fake GPS, apps spoofer, Root/Magisk/Frida, émulateurs et divergence GNSS/Réseau',
+                  style: TextStyle(fontSize: 11),
+                ),
                 value: blockMock,
                 activeThumbColor: const Color(0xFF1D4ED8),
                 onChanged: (v) => setSheet(() => blockMock = v),
@@ -647,7 +653,10 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
       case 'FRAUD_SUSPICION':
         return (
           'Alerte anti-fraude : ${targetName.isNotEmpty ? targetName : 'Agent'}',
-          details['reason_label']?.toString() ?? details['reason_code']?.toString() ?? 'Anomalie de pointage signalée.',
+          ManagerApiService.translateFraudReason(
+            details['reason_code']?.toString(),
+            details['reason_label']?.toString(),
+          ),
         );
       default:
         return (evt.replaceAll('_', ' '), '$actor — Action enregistrée');

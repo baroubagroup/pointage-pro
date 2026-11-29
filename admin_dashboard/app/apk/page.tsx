@@ -195,7 +195,7 @@ function ApkDownloadContent() {
                       Pour Dirigeants & RH
                     </span>
                     <h3 className="text-lg font-black text-white mt-1">Watillo Gérant</h3>
-                    <p className="text-[11px] font-mono text-slate-400">v1.0.0 • Native Android • ~76 Mo</p>
+                    <p className="text-[11px] font-mono text-slate-400">v1.1.0 • Build 2 • ~76 Mo</p>
                   </div>
                 </div>
               </div>
