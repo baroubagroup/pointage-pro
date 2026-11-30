@@ -32,11 +32,11 @@ export async function GET(request: NextRequest) {
     app: {
       name: 'Watillo (Application Collaborateur Android)',
       package: 'com.barouba.pointage_mobile',
-      currentVersion: '1.2.2',
-      versionCode: 14,
-      minSupportedVersion: '1.2.2',
+      currentVersion: '1.2.3',
+      versionCode: 15,
+      minSupportedVersion: '1.2.3',
       isUpdateRequired: true,
-      releaseDate: '2026-11-29',
+      releaseDate: '2026-11-30',
       apkDownloadUrl: `${baseUrl}/api/app/download?app=employe`,
       apkDirectUrl: `${baseUrl}/apk/watillo-employe.apk`,
       changelog: [
@@ -49,10 +49,10 @@ export async function GET(request: NextRequest) {
     managerApp: {
       name: 'Watillo Gérant (Application Dirigeant Android)',
       package: 'com.barouba.watillo_gerant',
-      currentVersion: '1.2.0',
-      versionCode: 3,
+      currentVersion: '1.2.1',
+      versionCode: 4,
       minSupportedVersion: '1.0.0',
-      releaseDate: '2026-11-29',
+      releaseDate: '2026-11-30',
       apkDownloadUrl: `${baseUrl}/api/app/download?app=gerant`,
       apkDirectUrl: `${baseUrl}/apk/watillo-gerant.apk`,
       changelog: [

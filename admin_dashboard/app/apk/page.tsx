@@ -134,7 +134,7 @@ function ApkDownloadContent() {
                       Pour Collaborateurs
                     </span>
                     <h3 className="text-lg font-black text-slate-900 mt-1">Watillo</h3>
-                    <p className="text-[11px] font-mono text-slate-500">v1.2.2 • Build 14 • ~58 Mo</p>
+                    <p className="text-[11px] font-mono text-slate-500">v1.2.3 • Build 15 • ~58 Mo</p>
                   </div>
                 </div>
               </div>
@@ -195,7 +195,7 @@ function ApkDownloadContent() {
                       Pour Dirigeants & RH
                     </span>
                     <h3 className="text-lg font-black text-white mt-1">Watillo Gérant</h3>
-                    <p className="text-[11px] font-mono text-slate-400">v1.2.0 • Build 3 • ~76 Mo</p>
+                    <p className="text-[11px] font-mono text-slate-400">v1.2.1 • Build 4 • ~76 Mo</p>
                   </div>
                 </div>
               </div>

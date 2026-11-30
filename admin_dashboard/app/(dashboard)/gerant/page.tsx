@@ -269,7 +269,7 @@ export default function GerantMobileAppPage() {
   const handleSendInviteWhatsApp = (emp: any) => {
     const matricule = emp.employee_matricule || 'MAT-2026';
     const cleanPhone = (emp.phone || '').replace(/\D/g, '');
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://pointage-pro.vercel.app';
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://watillo-pro.vercel.app';
     const inviteUrl = `${origin}/rejoindre?org=${encodeURIComponent(orgCode)}&mat=${encodeURIComponent(matricule)}&name=${encodeURIComponent(orgName)}`;
     const message = encodeURIComponent(
       `Bonjour ${emp.full_name} !\n\nVoici votre accès officiel Watillo pour *${orgName}* :\n` +

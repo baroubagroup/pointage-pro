@@ -68,7 +68,7 @@ class ManagerApiService {
   static const String _defaultSupabaseUrl = 'https://ylrnxuphtaoazlhlmnsd.supabase.co';
   static const String _defaultApiKey =
       'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlscm54dXBodGFvYXpsaGxtbnNkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYzMDc3NDgsImV4cCI6MjEwMTg4Mzc0OH0._F9Kr-vgD_nahWhVfYJDhP8xRhDw_HyukIHWw5yOC8g';
-  static const String _defaultApiBaseUrl = 'https://pointage-pro.vercel.app';
+  static const String _defaultApiBaseUrl = 'https://watillo-pro.vercel.app';
   static const String _githubBootstrapUrl =
       'https://raw.githubusercontent.com/baroubagroup/pointage-pro/master/remote_bootstrap.json';
 
@@ -148,7 +148,14 @@ class ManagerApiService {
     if (sKey != null && sKey.isNotEmpty) _apiKey = sKey;
     if (bUrl != null && bUrl.startsWith('http')) _backupSupabaseUrl = bUrl;
     if (bKey != null && bKey.isNotEmpty) _backupSupabaseAnonKey = bKey;
-    if (apiUrl != null && apiUrl.startsWith('http')) _apiBaseUrl = apiUrl;
+    if (apiUrl != null && apiUrl.startsWith('http')) {
+      if (apiUrl.contains('pointage-pro.vercel.app')) {
+        _apiBaseUrl = _defaultApiBaseUrl;
+        await setMeta('remote_api_base_url', _apiBaseUrl);
+      } else {
+        _apiBaseUrl = apiUrl;
+      }
+    }
   }
 
   Future<bool> refreshRemoteConfig() async {
@@ -157,8 +164,8 @@ class ManagerApiService {
       if (res.statusCode == 200) {
         final cfg = jsonDecode(res.body);
         if (cfg is Map<String, dynamic>) {
-          final pUrl = cfg['primary_supabase_url']?.toString() ?? '';
-          final pKey = cfg['primary_supabase_anon_key']?.toString() ?? '';
+          final pUrl = (cfg['supabase_url'] ?? cfg['primary_supabase_url'])?.toString() ?? '';
+          final pKey = (cfg['supabase_anon_key'] ?? cfg['primary_supabase_anon_key'])?.toString() ?? '';
           final bUrl = cfg['backup_supabase_url']?.toString() ?? '';
           final bKey = cfg['backup_supabase_anon_key']?.toString() ?? '';
           final aBase = cfg['api_base_url']?.toString() ?? '';

@@ -38,7 +38,7 @@ class OfflineSyncService {
   // Configuration Supabase Direct REST (mutable pour bascule distante Anti-Blocage)
   static const String _defaultSupabaseUrl = "https://ylrnxuphtaoazlhlmnsd.supabase.co";
   static const String _defaultApiKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlscm54dXBodGFvYXpsaGxtbnNkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYzMDc3NDgsImV4cCI6MjEwMTg4Mzc0OH0._F9Kr-vgD_nahWhVfYJDhP8xRhDw_HyukIHWw5yOC8g";
-  static const String _defaultApiBaseUrl = "https://pointage-pro.vercel.app";
+  static const String _defaultApiBaseUrl = "https://watillo-pro.vercel.app";
   static const String _githubBootstrapUrl = "https://raw.githubusercontent.com/baroubagroup/pointage-pro/master/remote_bootstrap.json";
 
   String _supabaseUrl = _defaultSupabaseUrl;
@@ -1247,7 +1247,12 @@ class OfflineSyncService {
       _backupSupabaseAnonKey = savedBackupKey;
     }
     if (savedApiBase != null && savedApiBase.startsWith('http')) {
-      _apiBaseUrl = savedApiBase;
+      if (savedApiBase.contains('pointage-pro.vercel.app')) {
+        _apiBaseUrl = _defaultApiBaseUrl;
+        await setMetaValue('remote_api_base_url', _apiBaseUrl);
+      } else {
+        _apiBaseUrl = savedApiBase;
+      }
     }
   }
 
