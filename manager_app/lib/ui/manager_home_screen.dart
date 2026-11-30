@@ -7,16 +7,20 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/manager_api_service.dart';
 import '../services/manager_push_service.dart';
+import '../services/manager_realtime_service.dart';
 import '../services/manager_reminder_service.dart';
 import '../services/manager_update_service.dart';
 import 'manager_login_screen.dart';
 import 'manager_qr_pdf_helper.dart';
 import 'releves_rh_drawer.dart';
 import 'tabs/arbitrage_tab.dart';
+import 'tabs/classement_tab.dart';
 import 'tabs/cockpit_tab.dart';
 import 'tabs/couloirs_tab.dart';
+import 'tabs/manager_leaderboard_modal.dart';
 import 'tabs/parametres_tab.dart';
 import 'tabs/personnel_tab.dart';
+import 'tabs/securite_tab.dart';
 import 'tabs/sites_tab.dart';
 import 'watillo_logo.dart';
 
@@ -56,6 +60,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
   Map<String, dynamic> _fraudSummary = {'suspects': [], 'critical_count': 0, 'moderate_count': 0, 'total_events': 0};
   Timer? _autoTimer;
   StreamSubscription<Map<String, dynamic>>? _fcmSub;
+  StreamSubscription<String>? _realtimeSub;
 
   @override
   void initState() {
@@ -67,10 +72,20 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
       _loadData(silent: true);
       if (evt['opened'] == true && evt['type'] == 'NEW_JUSTIFICATION') {
         setState(() => _activeTab = 'justifs');
+      } else if (evt['opened'] == true && evt['type'] == 'FRAUD_SUSPICION') {
+        setState(() => _activeTab = 'securite');
       }
     });
+    ManagerRealtimeService().start(
+      supabaseUrl: _api.supabaseUrl,
+      anonKey: _api.supabaseAnonKey,
+      orgId: _session.orgId,
+    );
+    _realtimeSub = ManagerRealtimeService().eventsStream.listen((_) {
+      if (mounted) _loadData(silent: true);
+    });
     _loadData();
-    _autoTimer = Timer.periodic(const Duration(seconds: 18), (_) => _loadData(silent: true));
+    _autoTimer = Timer.periodic(const Duration(seconds: 25), (_) => _loadData(silent: true));
     Future.delayed(const Duration(seconds: 3), () {
       if (mounted) ManagerUpdateService().checkForUpdate(context: context);
     });
@@ -78,6 +93,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
 
   @override
   void dispose() {
+    _realtimeSub?.cancel();
     _fcmSub?.cancel();
     _autoTimer?.cancel();
     super.dispose();
@@ -725,72 +741,127 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
   }
 
   Future<void> _openAuditDrawer() async {
+    String query = '';
+    String sevFilter = 'ALL';
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.82,
-        maxChildSize: 0.94,
-        minChildSize: 0.45,
-        expand: false,
-        builder: (ctx, scrollCtrl) => ListView(
-          controller: scrollCtrl,
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('Journal d\'Audit de l\'Activité', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
-                IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded, color: Color(0xFF1D4ED8))),
-              ],
-            ),
-            if (_auditLogs.isEmpty)
-              const Padding(padding: EdgeInsets.all(20), child: Center(child: Text('Aucune entrée d\'audit trouvée.')))
-            else
-              ..._auditLogs.map((a) {
-                final sev = a['severity']?.toString() ?? 'INFO';
-                final rawHash = a['entry_hash']?.toString() ?? '';
-                final hashShort = rawHash.length >= 10 ? rawHash.substring(0, 10) : rawHash;
-                final dt = DateTime.tryParse(a['created_at']?.toString() ?? '')?.toLocal();
-                final (title, summary) = _humanizeAuditLog(a);
-                final sevColor = sev == 'CRITICAL'
-                    ? const Color(0xFFE11D48)
-                    : (sev == 'WARNING' ? const Color(0xFFD97706) : const Color(0xFF059669));
-                final sevLabel = sev == 'CRITICAL' ? 'Critique' : (sev == 'WARNING' ? 'Attention' : 'Info');
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final filtered = _auditLogs.where((a) {
+            final sev = a['severity']?.toString() ?? 'INFO';
+            if (sevFilter != 'ALL' && sev != sevFilter) return false;
+            if (query.trim().isEmpty) return true;
+            final q = query.trim().toLowerCase();
+            final (title, summary) = _humanizeAuditLog(a);
+            final rawEvt = a['event_type']?.toString().toLowerCase() ?? '';
+            final actor = a['actor_name']?.toString().toLowerCase() ?? '';
+            final hash = a['entry_hash']?.toString().toLowerCase() ?? '';
+            return title.toLowerCase().contains(q) ||
+                summary.toLowerCase().contains(q) ||
+                rawEvt.contains(q) ||
+                actor.contains(q) ||
+                hash.contains(q);
+          }).toList();
 
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+          return DraggableScrollableSheet(
+            initialChildSize: 0.85,
+            maxChildSize: 0.95,
+            minChildSize: 0.45,
+            expand: false,
+            builder: (ctx, scrollCtrl) => ListView(
+              controller: scrollCtrl,
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Journal d\'Audit (${filtered.length})', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+                    IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded, color: Color(0xFF1D4ED8))),
+                  ],
+                ),
+                TextField(
+                  onChanged: (v) => setSheet(() => query = v),
+                  decoration: InputDecoration(
+                    hintText: 'Rechercher nom, événement, motif, hash...',
+                    hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                    prefixIcon: const Icon(Icons.search_rounded, size: 18, color: Color(0xFF64748B)),
+                    filled: true,
+                    fillColor: const Color(0xFFF8FAFC),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      for (final opt in [('ALL', 'Tous'), ('CRITICAL', 'Critique'), ('WARNING', 'Attention'), ('INFO', 'Info')])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(opt.$2, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800)),
+                            selected: sevFilter == opt.$1,
+                            selectedColor: const Color(0xFF7C3AED),
+                            labelStyle: TextStyle(color: sevFilter == opt.$1 ? Colors.white : const Color(0xFF475569)),
+                            onSelected: (_) => setSheet(() => sevFilter = opt.$1),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                if (filtered.isEmpty)
+                  const Padding(padding: EdgeInsets.all(20), child: Center(child: Text('Aucune entrée d\'audit trouvée.')))
+                else
+                  ...filtered.map((a) {
+                    final sev = a['severity']?.toString() ?? 'INFO';
+                    final rawHash = a['entry_hash']?.toString() ?? '';
+                    final hashShort = rawHash.length >= 10 ? rawHash.substring(0, 10) : rawHash;
+                    final dt = DateTime.tryParse(a['created_at']?.toString() ?? '')?.toLocal();
+                    final (title, summary) = _humanizeAuditLog(a);
+                    final sevColor = sev == 'CRITICAL'
+                        ? const Color(0xFFE11D48)
+                        : (sev == 'WARNING' ? const Color(0xFFD97706) : const Color(0xFF059669));
+                    final sevLabel = sev == 'CRITICAL' ? 'Critique' : (sev == 'WARNING' ? 'Attention' : 'Info');
+
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: Color(0xFF0F172A)))),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                            decoration: BoxDecoration(color: sevColor.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
-                            child: Text(sevLabel, style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: sevColor)),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: Color(0xFF0F172A)))),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(color: sevColor.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
+                                child: Text(sevLabel, style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900, color: sevColor)),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          Text(summary, style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155), fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${dt != null ? DateFormat('dd/MM/yyyy à HH:mm').format(dt) : ''}${hashShort.isNotEmpty ? ' • Empreinte $hashShort…' : ''}',
+                            style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8), fontWeight: FontWeight.w600),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 3),
-                      Text(summary, style: const TextStyle(fontSize: 11.5, color: Color(0xFF334155), fontWeight: FontWeight.w600)),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${dt != null ? DateFormat('dd/MM/yyyy à HH:mm').format(dt) : ''}${hashShort.isNotEmpty ? ' • Empreinte $hashShort…' : ''}',
-                        style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8), fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  ),
-                );
-              }),
-          ],
-        ),
+                    );
+                  }),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -1106,12 +1177,14 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
   @override
   Widget build(BuildContext context) {
     final pendingCount = _justifications.where((j) => j['status'] == 'PENDING').length;
+    final activeFraudCount = (_fraudSummary['active_count'] as num?)?.toInt() ??
+        ((_fraudSummary['active_suspects'] as List?)?.length ?? 0);
     final admPolicy = _secConfig['admission_policy']?.toString() ?? 'STRICT';
 
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: const Color(0xFFF8FAFC),
-      drawer: _buildSandwichDrawer(pendingCount),
+      drawer: _buildSandwichDrawer(pendingCount, activeFraudCount),
       body: Stack(
         children: [
           Column(
@@ -1248,7 +1321,16 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                               });
                               _loadData();
                             },
-                            onOpenSecurityFraudDrawer: _openSecurityDrawer,
+                            onOpenSecurityFraudDrawer: () => setState(() => _activeTab = 'securite'),
+                            onDismissAllFraudAlerts: () async {
+                              await _api.dismissFraudAlert(
+                                orgId: _session.orgId,
+                                dismissAll: true,
+                                managerName: _session.managerName,
+                              );
+                              _toast('Alertes anti-fraude marquées comme traitées.');
+                              await _loadData();
+                            },
                             onOpenRelevesDrawer: _openRelevesDrawer,
                             onQuickAddEmployee: () => setState(() {
                               _activeTab = 'equipe';
@@ -1259,6 +1341,8 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                               _quickAddSiteTrigger++;
                             }),
                             onQuickBroadcast: _openBroadcastModal,
+                            pendingJustifCount: pendingCount,
+                            onOpenArbitrage: () => setState(() => _activeTab = 'justifs'),
                           ),
                         'sites' => SitesTab(
                             session: _session,
@@ -1293,6 +1377,30 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                         'justifs' => ArbitrageTab(
                             session: _session,
                             justifications: _justifications,
+                            employees: _employees,
+                            securityConfig: _secConfig,
+                            onRefresh: () => _loadData(),
+                            onToast: _toast,
+                          ),
+                        'classement' => ClassementTab(
+                            session: _session,
+                            securityConfig: _secConfig,
+                            sites: _sites,
+                            onConfigUpdated: () => _loadData(),
+                            onToast: _toast,
+                          ),
+                        'securite' => SecuriteTab(
+                            session: _session,
+                            securityConfig: _secConfig,
+                            fraudSummary: _fraudSummary,
+                            auditLogs: _auditLogs,
+                            humanizeAudit: _humanizeAuditLog,
+                            onOpenLeaderboard: () => ManagerLeaderboardModal.show(
+                              context,
+                              session: _session,
+                              securityConfig: _secConfig,
+                              onConfigUpdated: () => _loadData(),
+                            ),
                             onRefresh: () => _loadData(),
                             onToast: _toast,
                           ),
@@ -1332,9 +1440,10 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                   children: [
                     _navBtn('cockpit', 'Cockpit', Icons.show_chart_rounded, 0),
                     _navBtn('sites', 'Sites', Icons.apartment_rounded, 0),
-                    _navBtn('equipe', 'Personnel', Icons.people_alt_rounded, 0),
+                    _navBtn('equipe', 'Équipe', Icons.people_alt_rounded, 0),
                     _navBtn('plannings', 'Couloirs', Icons.calendar_month_rounded, 0),
-                    _navBtn('justifs', 'Arbitrage', Icons.check_circle_outline_rounded, pendingCount),
+                    _navBtn('securite', 'Sécurité', Icons.shield_outlined, activeFraudCount),
+                    _navBtn('classement', 'Classement', Icons.emoji_events_rounded, 0),
                   ],
                 ),
               ),
@@ -1395,7 +1504,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
     );
   }
 
-  Widget _buildSandwichDrawer(int pendingCount) {
+  Widget _buildSandwichDrawer(int pendingCount, int activeFraudCount) {
     return Drawer(
       backgroundColor: Colors.white,
       child: SafeArea(
@@ -1479,6 +1588,8 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                   _drawerTabTile('equipe', 'Personnel & Enrôlement (${_employees.length})', Icons.people_alt_rounded, const Color(0xFF4F46E5)),
                   _drawerTabTile('plannings', 'Couloirs Horaires (${_schedules.length})', Icons.calendar_month_rounded, const Color(0xFFD97706)),
                   _drawerTabTile('justifs', 'Retards & Arbitrage', Icons.check_circle_outline_rounded, const Color(0xFFE11D48), badge: pendingCount),
+                  _drawerTabTile('securite', 'Sécurité & Anti-Fraude', Icons.shield_outlined, const Color(0xFFE11D48), badge: activeFraudCount),
+                  _drawerTabTile('classement', 'Classement Ponctualité', Icons.emoji_events_rounded, const Color(0xFFD97706)),
                   const Divider(height: 22),
                   const Padding(
                     padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),

@@ -17,34 +17,98 @@ class FaceVerificationResult {
   });
 }
 
+class FaceMatchCandidate {
+  final Map<String, dynamic> employee;
+  final double score;
+
+  const FaceMatchCandidate({
+    required this.employee,
+    required this.score,
+  });
+}
+
 class FaceRecognitionService {
   static final FaceRecognitionService _instance = FaceRecognitionService._internal();
   factory FaceRecognitionService() => _instance;
   FaceRecognitionService._internal();
 
-  /// Analyse biométrique LIVE via Google ML Kit Face Detection (100% hors-ligne).
-  /// - Vérifie présence d'un unique visage humain net + vivacité (yeux ouverts, tête droite)
-  /// - Extrait 16 ratios géométriques normalisés par la distance inter-oculaire
-  /// - Compare au vecteur du collègue lorsque [requireTargetMatch] est actif
+  static const String vectorPrefix = 'MLK_GEO_V2:';
+  static const double minSimilarityThreshold = 90.0;
+  static const int expectedDimensions = 22;
+
+  /// Parse un vecteur mathématique MLK_GEO_V2 (les anciens profils V1 sont rejetés).
+  List<double>? parseVectorV2(String? raw) {
+    if (raw == null) return null;
+    final clean = raw.trim();
+    if (!clean.startsWith(vectorPrefix)) return null;
+    final vals = clean
+        .substring(vectorPrefix.length)
+        .split(',')
+        .map((s) => double.tryParse(s.trim()))
+        .whereType<double>()
+        .toList();
+    if (vals.length != expectedDimensions) return null;
+    return vals;
+  }
+
+  double compareVectors(String vectorA, String vectorB) {
+    final a = parseVectorV2(vectorA);
+    final b = parseVectorV2(vectorB);
+    if (a == null || b == null) return 0.0;
+    return computeSimilarityScore(a, b);
+  }
+
+  /// Identification 1:N sans liste préalable : retourne le meilleur collaborateur >= [minScore].
+  FaceMatchCandidate? findBestMatch({
+    required String capturedVector,
+    required List<Map<String, dynamic>> candidates,
+    double minScore = minSimilarityThreshold,
+  }) {
+    final target = parseVectorV2(capturedVector);
+    if (target == null) return null;
+
+    FaceMatchCandidate? best;
+    for (final emp in candidates) {
+      final raw = emp['face_embedding_vector']?.toString();
+      final candVec = parseVectorV2(raw);
+      if (candVec == null) continue;
+      final score = computeSimilarityScore(candVec, target);
+      if (score >= minScore && (best == null || score > best.score)) {
+        best = FaceMatchCandidate(employee: emp, score: score);
+      }
+    }
+    return best;
+  }
+
+  /// Analyse biométrique LIVE via Google ML Kit Face Detection (100% hors-ligne, format strict MLK_GEO_V2).
   Future<FaceVerificationResult> analyzeFaceCapture({
     required String imagePath,
     Uint8List? imageBytes,
     String? targetColleagueVector,
     bool requireTargetMatch = false,
   }) async {
-    // 1. Blocage immédiat si le collègue ciblé n'a pas encore configuré sa capture faciale live
-    if (requireTargetMatch &&
-        (targetColleagueVector == null || targetColleagueVector.trim().isEmpty)) {
-      return FaceVerificationResult(
-        isValidFace: false,
-        errorMessage:
-            "Impossible : ce collègue n'a pas encore enregistré sa photo de profil live sur son propre téléphone.",
-        confidenceScore: 0.0,
-        biometricVector: "",
-      );
+    if (requireTargetMatch) {
+      final cleanTarget = targetColleagueVector?.trim() ?? '';
+      if (cleanTarget.isEmpty) {
+        return FaceVerificationResult(
+          isValidFace: false,
+          errorMessage:
+              "Impossible : ce collègue n'a pas encore enregistré son Face ID MLK_GEO_V2 sur son téléphone.",
+          confidenceScore: 0.0,
+          biometricVector: "",
+        );
+      }
+      if (!cleanTarget.startsWith(vectorPrefix)) {
+        return FaceVerificationResult(
+          isValidFace: false,
+          errorMessage:
+              "Profil Face ID obsolète (V1) : ce collègue doit mettre à jour son empreinte faciale MLK_GEO_V2 depuis son onglet Profil.",
+          confidenceScore: 0.0,
+          biometricVector: "",
+        );
+      }
     }
 
-    // 2. Contrôle basique du fichier image capturé
     final file = File(imagePath);
     if (!await file.exists()) {
       return FaceVerificationResult(
@@ -70,7 +134,7 @@ class FaceRecognitionService {
         enableClassification: true,
         enableContours: false,
         enableTracking: false,
-        minFaceSize: 0.15,
+        minFaceSize: 0.20,
         performanceMode: FaceDetectorMode.accurate,
       ),
     );
@@ -82,8 +146,7 @@ class FaceRecognitionService {
       if (faces.isEmpty) {
         return FaceVerificationResult(
           isValidFace: false,
-          errorMessage:
-              "Aucun visage détecté. Placez votre visage bien éclairé au centre du cadre.",
+          errorMessage: "Aucun visage détecté. Placez votre visage bien éclairé au centre du cadre.",
           confidenceScore: 0.0,
           biometricVector: "",
         );
@@ -92,8 +155,7 @@ class FaceRecognitionService {
       if (faces.length > 1) {
         return FaceVerificationResult(
           isValidFace: false,
-          errorMessage:
-              "Plusieurs visages détectés. Une seule personne doit apparaître devant la caméra.",
+          errorMessage: "Plusieurs visages détectés. Une seule personne doit apparaître devant la caméra.",
           confidenceScore: 0.0,
           biometricVector: "",
         );
@@ -101,7 +163,7 @@ class FaceRecognitionService {
 
       final Face face = faces.first;
       final box = face.boundingBox;
-      if (box.width < 70 || box.height < 70) {
+      if (box.width < 85 || box.height < 85) {
         return FaceVerificationResult(
           isValidFace: false,
           errorMessage: "Visage trop éloigné. Rapprochez légèrement l'objectif.",
@@ -110,33 +172,33 @@ class FaceRecognitionService {
         );
       }
 
-      // Contrôle posture tête
+      // Contrôle strict posture frontale pour précision MLK_GEO_V2 >= 90%
+      final pitch = face.headEulerAngleX?.abs() ?? 0.0;
       final yaw = face.headEulerAngleY?.abs() ?? 0.0;
       final roll = face.headEulerAngleZ?.abs() ?? 0.0;
-      if (yaw > 26.0 || roll > 24.0) {
+      if (yaw > 14.0 || roll > 14.0 || pitch > 14.0) {
         return FaceVerificationResult(
           isValidFace: false,
-          errorMessage: "Tenez la tête droite face à la caméra.",
+          errorMessage: "Regardez bien droit face à l'objectif (tête droite sans inclinaison).",
           confidenceScore: 0.0,
           biometricVector: "",
         );
       }
 
-      // Contrôle vivacité (yeux ouverts, tolérant au soleil extérieur)
+      // Contrôle vivacité (yeux bien ouverts)
       final leftOpen = face.leftEyeOpenProbability;
       final rightOpen = face.rightEyeOpenProbability;
-      if ((leftOpen != null && leftOpen < 0.18) ||
-          (rightOpen != null && rightOpen < 0.18)) {
+      if ((leftOpen != null && leftOpen < 0.35) ||
+          (rightOpen != null && rightOpen < 0.35)) {
         return FaceVerificationResult(
           isValidFace: false,
-          errorMessage:
-              "Vivacité non validée : gardez les deux yeux bien ouverts face caméra.",
+          errorMessage: "Vivacité non validée : gardez les deux yeux grands ouverts face caméra.",
           confidenceScore: 0.0,
           biometricVector: "",
         );
       }
 
-      // Extraction des points clés géométriques
+      // Repères géométriques essentiels MLK_GEO_V2
       final leftEye = face.landmarks[FaceLandmarkType.leftEye]?.position;
       final rightEye = face.landmarks[FaceLandmarkType.rightEye]?.position;
       final noseBase = face.landmarks[FaceLandmarkType.noseBase]?.position;
@@ -149,11 +211,15 @@ class FaceRecognitionService {
       if (leftEye == null ||
           rightEye == null ||
           noseBase == null ||
-          bottomMouth == null) {
+          bottomMouth == null ||
+          leftMouth == null ||
+          rightMouth == null ||
+          leftCheek == null ||
+          rightCheek == null) {
         return FaceVerificationResult(
           isValidFace: false,
           errorMessage:
-              "Repères faciaux incomplets. Dégagez votre visage (pas de masque ni contre-jour).",
+              "Repères faciaux incomplets pour MLK_GEO_V2. Dégagez entièrement votre visage et améliorez l'éclairage.",
           confidenceScore: 0.0,
           biometricVector: "",
         );
@@ -165,86 +231,85 @@ class FaceRecognitionService {
         return sqrt(dx * dx + dy * dy);
       }
 
-      final eyeDist = max(12.0, ptDist(leftEye, rightEye));
+      final eyeDist = max(14.0, ptDist(leftEye, rightEye));
+      final cheekDist = max(14.0, ptDist(leftCheek, rightCheek));
       final midEyeX = (leftEye.x + rightEye.x) / 2.0;
       final midEyeY = (leftEye.y + rightEye.y) / 2.0;
+      final midMouthX = (leftMouth.x + rightMouth.x) / 2.0;
+      final midMouthY = (leftMouth.y + rightMouth.y) / 2.0;
+
       double midEyeDist(Point<int> p) {
         final dx = p.x - midEyeX;
         final dy = p.y - midEyeY;
         return sqrt(dx * dx + dy * dy);
       }
 
+      final faceHeight = max(14.0, midEyeDist(bottomMouth));
+      final mouthWidth = max(6.0, ptDist(leftMouth, rightMouth));
+      final mouthHeightDx = midMouthX - bottomMouth.x;
+      final mouthHeightDy = midMouthY - bottomMouth.y;
+      final mouthHalfHeight = sqrt(mouthHeightDx * mouthHeightDx + mouthHeightDy * mouthHeightDy);
+
       final features = <double>[
         eyeDist / max(1.0, box.width),
         eyeDist / max(1.0, box.height),
-        box.width / max(1.0, box.height),
+        cheekDist / eyeDist,
+        faceHeight / eyeDist,
+        faceHeight / cheekDist,
         ptDist(leftEye, noseBase) / eyeDist,
         ptDist(rightEye, noseBase) / eyeDist,
         ptDist(noseBase, bottomMouth) / eyeDist,
+        ptDist(noseBase, bottomMouth) / faceHeight,
+        midEyeDist(noseBase) / eyeDist,
+        midEyeDist(noseBase) / faceHeight,
         ptDist(leftEye, bottomMouth) / eyeDist,
         ptDist(rightEye, bottomMouth) / eyeDist,
-        midEyeDist(noseBase) / eyeDist,
-        midEyeDist(bottomMouth) / eyeDist,
-        if (leftMouth != null && rightMouth != null)
-          ptDist(leftMouth, rightMouth) / eyeDist
-        else
-          0.75,
-        if (leftMouth != null) ptDist(leftEye, leftMouth) / eyeDist else 1.15,
-        if (rightMouth != null) ptDist(rightEye, rightMouth) / eyeDist else 1.15,
-        if (leftCheek != null && rightCheek != null)
-          ptDist(leftCheek, rightCheek) / eyeDist
-        else
-          1.45,
-        if (leftCheek != null) ptDist(leftCheek, noseBase) / eyeDist else 0.72,
-        if (rightCheek != null) ptDist(rightCheek, noseBase) / eyeDist else 0.72,
+        mouthWidth / eyeDist,
+        mouthWidth / cheekDist,
+        mouthHalfHeight / eyeDist,
+        ptDist(leftEye, leftMouth) / faceHeight,
+        ptDist(rightEye, rightMouth) / faceHeight,
+        ptDist(leftCheek, noseBase) / cheekDist,
+        ptDist(rightCheek, noseBase) / cheekDist,
+        ptDist(leftCheek, leftMouth) / faceHeight,
+        ptDist(rightCheek, rightMouth) / faceHeight,
       ];
 
       final String biometricVector =
-          "MLK_GEO_V1:${features.map((v) => v.toStringAsFixed(4)).join(',')}";
+          "$vectorPrefix${features.map((v) => v.toStringAsFixed(4)).join(',')}";
 
-      // 3. Comparaison géométrique si vecteur cible présent
       if (targetColleagueVector != null && targetColleagueVector.trim().isNotEmpty) {
-        final cleanTarget = targetColleagueVector.trim();
-        if (cleanTarget.startsWith('MLK_GEO_V1:')) {
-          final targetVals = cleanTarget
-              .substring('MLK_GEO_V1:'.length)
-              .split(',')
-              .map((s) => double.tryParse(s))
-              .whereType<double>()
-              .toList();
-
-          if (targetVals.length == features.length) {
-            final score = _computeSimilarityScore(targetVals, features);
-            if (score < 80.0) {
-              return FaceVerificationResult(
-                isValidFace: false,
-                errorMessage:
-                    "Non-concordance Face ID (${score.toStringAsFixed(1)}%) : le visage ne correspond pas à la photo live du collaborateur.",
-                confidenceScore: score,
-                biometricVector: biometricVector,
-              );
-            }
-            return FaceVerificationResult(
-              isValidFace: true,
-              confidenceScore: score,
-              biometricVector: biometricVector,
-            );
-          }
-        } else if (requireTargetMatch) {
-          // Ancien format hash legacy incompatible : demander un ré-enrôlement live propre
+        final targetVals = parseVectorV2(targetColleagueVector);
+        if (targetVals == null) {
           return FaceVerificationResult(
             isValidFace: false,
             errorMessage:
-                "Ce collègue doit actualiser sa photo de profil live (nouveau format biométrique Face ID requis).",
+                "Profil Face ID incompatible : format MLK_GEO_V2 requis.",
             confidenceScore: 0.0,
             biometricVector: biometricVector,
           );
         }
+
+        final score = computeSimilarityScore(targetVals, features);
+        if (score < minSimilarityThreshold) {
+          return FaceVerificationResult(
+            isValidFace: false,
+            errorMessage:
+                "Non-concordance Face ID (${score.toStringAsFixed(1)}% < ${minSimilarityThreshold.toStringAsFixed(0)}%) : le visage ne correspond pas.",
+            confidenceScore: score,
+            biometricVector: biometricVector,
+          );
+        }
+        return FaceVerificationResult(
+          isValidFace: true,
+          confidenceScore: score,
+          biometricVector: biometricVector,
+        );
       }
 
       return FaceVerificationResult(
         isValidFace: true,
-        confidenceScore: 98.5,
+        confidenceScore: 99.0,
         biometricVector: biometricVector,
       );
     } catch (e) {
@@ -259,20 +324,25 @@ class FaceRecognitionService {
     }
   }
 
-  double _computeSimilarityScore(List<double> a, List<double> b) {
+  double computeSimilarityScore(List<double> a, List<double> b) {
+    if (a.isEmpty || a.length != b.length) return 0.0;
     double dot = 0.0, magA = 0.0, magB = 0.0;
     double sumRelErr = 0.0;
+    double maxRelErr = 0.0;
     for (int i = 0; i < a.length; i++) {
       dot += a[i] * b[i];
       magA += a[i] * a[i];
       magB += b[i] * b[i];
       final denom = max(0.05, (a[i].abs() + b[i].abs()) / 2.0);
-      sumRelErr += ((a[i] - b[i]).abs() / denom).clamp(0.0, 1.0);
+      final err = ((a[i] - b[i]).abs() / denom).clamp(0.0, 1.0);
+      sumRelErr += err;
+      if (err > maxRelErr) maxRelErr = err;
     }
     final cosine = (magA > 0 && magB > 0) ? (dot / (sqrt(magA) * sqrt(magB))) : 0.0;
     final meanErr = sumRelErr / a.length;
-    final l1Score = (1.0 - meanErr * 1.45).clamp(0.0, 1.0);
-    final combined = (cosine * 0.45 + l1Score * 0.55) * 100.0;
+    final l1Score = (1.0 - meanErr * 1.15).clamp(0.0, 1.0);
+    final peakGuard = (1.0 - maxRelErr * 0.35).clamp(0.0, 1.0);
+    final combined = (cosine * 0.35 + l1Score * 0.50 + peakGuard * 0.15) * 100.0;
     return combined.clamp(0.0, 99.8);
   }
 }

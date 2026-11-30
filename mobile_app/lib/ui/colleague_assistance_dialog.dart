@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import '../models/employee_session.dart';
 import '../models/punch_model.dart';
@@ -30,18 +30,19 @@ class ColleagueAssistanceDialog extends StatefulWidget {
 class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> with SingleTickerProviderStateMixin {
   final OfflineSyncService _syncService = OfflineSyncService();
   final SecurityService _securityService = SecurityService();
+  static const MethodChannel _feedbackChannel = MethodChannel('com.barouba.watillo/feedback');
 
   List<Map<String, dynamic>> _colleagues = [];
-  Map<String, dynamic>? _selectedColleague;
+  Map<String, dynamic>? _matchedColleague;
+  double _matchedScore = 0.0;
   bool _isLoadingColleagues = true;
 
-  // Caméra biométrique
   CameraController? _cameraController;
   List<CameraDescription> _availableCameras = [];
   bool _isCameraReady = false;
   bool _isVerifying = false;
   bool _verificationSuccess = false;
-  String _scanStatusText = "Positionnez le visage du collègue dans le cercle biométrique";
+  String _scanStatusText = "Positionnez le visage du collègue face à la caméra : reconnaissance automatique >= 90%.";
 
   late AnimationController _scanAnimationController;
 
@@ -66,9 +67,6 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
       setState(() {
         _colleagues = list;
         _isLoadingColleagues = false;
-        if (list.isNotEmpty) {
-          _selectedColleague = list.first;
-        }
       });
     }
   }
@@ -77,27 +75,22 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
     try {
       _availableCameras = await availableCameras();
       if (_availableCameras.isNotEmpty) {
-        // Préférer la caméra avant (selfie) pour la reconnaissance faciale
-        CameraDescription frontCam = _availableCameras.firstWhere(
+        final frontCam = _availableCameras.firstWhere(
           (c) => c.lensDirection == CameraLensDirection.front,
           orElse: () => _availableCameras.first,
         );
-
         _cameraController = CameraController(
           frontCam,
           ResolutionPreset.medium,
           enableAudio: false,
         );
-
         await _cameraController!.initialize();
         if (mounted) {
-          setState(() {
-            _isCameraReady = true;
-          });
+          setState(() => _isCameraReady = true);
         }
       }
     } catch (e) {
-      print("Erreur initialisation caméra : $e");
+      debugPrint("Erreur initialisation caméra : $e");
     }
   }
 
@@ -108,12 +101,95 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
     super.dispose();
   }
 
-  Future<void> _processFaceVerificationAndPunch() async {
-    if (_selectedColleague == null) return;
+  /// Étape 1 : Identification automatique 1:N par vecteur mathématique MLK_GEO_V2 (>= 90%)
+  Future<void> _scanAndIdentifyColleague() async {
+    if (_colleagues.isEmpty) {
+      setState(() => _scanStatusText = "Aucun collègue actif disponible dans l'entreprise.");
+      return;
+    }
+    final v2Count = _colleagues
+        .where((c) => (c['face_embedding_vector']?.toString() ?? '').startsWith(FaceRecognitionService.vectorPrefix))
+        .length;
+    if (v2Count == 0) {
+      setState(() {
+        _scanStatusText =
+            "Aucun profil MLK_GEO_V2 enregistré chez vos collègues. Ils doivent d'abord capturer leur visage V2 dans l'onglet Profil.";
+      });
+      return;
+    }
 
-    // Contrôle strict d'ouverture 30 min avant l'heure prévue pour le collègue
-    final sched = _selectedColleague!['pointage_schedules'] is Map
-        ? Map<String, dynamic>.from(_selectedColleague!['pointage_schedules'] as Map)
+    setState(() {
+      _isVerifying = true;
+      _matchedColleague = null;
+      _matchedScore = 0.0;
+      _scanStatusText = "Extraction MLK_GEO_V2 en mémoire vive et recherche 1:N (>= 90%)...";
+    });
+
+    try {
+      if (_cameraController == null || !_cameraController!.value.isInitialized) {
+        throw Exception("La caméra frontale n'est pas prête. Veuillez patienter.");
+      }
+
+      final XFile photo = await _cameraController!.takePicture();
+      final Uint8List imageBytes = await photo.readAsBytes();
+
+      final faceService = FaceRecognitionService();
+      final capture = await faceService.analyzeFaceCapture(
+        imagePath: photo.path,
+        imageBytes: imageBytes,
+        requireTargetMatch: false,
+      );
+
+      try {
+        await File(photo.path).delete();
+      } catch (_) {}
+
+      if (!capture.isValidFace) {
+        throw Exception(capture.errorMessage ?? "Visage non détecté.");
+      }
+
+      final match = faceService.findBestMatch(
+        capturedVector: capture.biometricVector,
+        candidates: _colleagues,
+        minScore: FaceRecognitionService.minSimilarityThreshold,
+      );
+
+      if (match == null) {
+        throw Exception(
+          "Aucun visage reconnu à >= 90% dans votre organisation. Demandez au collègue de se placer bien face à l'objectif ou d'enregistrer son Face ID V2.",
+        );
+      }
+
+      if (mounted) {
+        setState(() {
+          _isVerifying = false;
+          _matchedColleague = match.employee;
+          _matchedScore = match.score;
+          _scanStatusText =
+              "Visage identifié à ${match.score.toStringAsFixed(1)}% ! Confirmez ci-dessous s'il s'agit bien de ce collaborateur.";
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isVerifying = false;
+          _scanStatusText = e.toString().replaceAll("Exception: ", "");
+        });
+      }
+    }
+  }
+
+  /// Étape 2 : Validation finale du pointage après confirmation humaine
+  Future<void> _confirmAndSaveAssistedPunch() async {
+    final colleague = _matchedColleague;
+    if (colleague == null) return;
+
+    final colleagueId = colleague['id'].toString();
+    final colleagueName = colleague['full_name']?.toString() ?? 'Collaborateur';
+
+    // Contrôle strict d'ouverture 30 min avant l'heure prévue pour ce collègue
+    final sched = colleague['pointage_schedules'] is Map
+        ? Map<String, dynamic>.from(colleague['pointage_schedules'] as Map)
         : null;
     final String colCat = (sched?['category']?.toString() ?? widget.currentSession.scheduleCategory).trim();
     if (colCat != 'Départ seul') {
@@ -131,7 +207,8 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
         final opensAt = EmployeeSession.formatMinutesHHMM(EmployeeSession.earliestCheckInMinutes(startMin));
         if (mounted) {
           setState(() {
-            _scanStatusText = "Pointage impossible avant $opensAt (prise de poste du collègue prévue à ${EmployeeSession.formatMinutesHHMM(startMin)}).";
+            _scanStatusText =
+                "Pointage impossible avant $opensAt (prise de poste de $colleagueName prévue à ${EmployeeSession.formatMinutesHHMM(startMin)}).";
           });
         }
         return;
@@ -140,59 +217,10 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
 
     setState(() {
       _isVerifying = true;
-      _scanStatusText = "Analyse des repères faciaux en mémoire vive...";
+      _scanStatusText = "Vérification GPS anti-fraude & enregistrement pour $colleagueName...";
     });
 
     try {
-      // 1. Capture instantanée d'un frame caméra réel
-      if (_cameraController == null || !_cameraController!.value.isInitialized) {
-        throw Exception("La caméra frontale n'est pas prête. Veuillez patienter.");
-      }
-
-      final XFile photo = await _cameraController!.takePicture();
-      final Uint8List imageBytes = await photo.readAsBytes();
-
-      // 2. Analyse faciale réelle ML Kit en mémoire vive (RAM), comparaison obligatoire avec le collègue ciblé
-      final faceService = FaceRecognitionService();
-      final targetVector = _selectedColleague!['face_embedding_vector'] as String?;
-      final colleagueId = _selectedColleague!['id'] as String;
-      final colleagueName = (_selectedColleague!['full_name'] as String?) ?? 'Collaborateur';
-
-      final verification = await faceService.analyzeFaceCapture(
-        imagePath: photo.path,
-        imageBytes: imageBytes,
-        targetColleagueVector: targetVector,
-        requireTargetMatch: true,
-      );
-
-      // Suppression immédiate du fichier temporaire (aucune photo conservée pour le dépannage)
-      try {
-        await File(photo.path).delete();
-      } catch (_) {}
-
-      if (!verification.isValidFace) {
-        if (targetVector != null && targetVector.trim().isNotEmpty) {
-          _syncService.reportFraudSuspicion(
-            orgId: widget.currentSession.orgId,
-            orgCode: widget.currentSession.orgCode,
-            employeeId: colleagueId,
-            employeeName: colleagueName,
-            reasonCode: 'FACE_MISMATCH_ASSISTED',
-            details: {
-              'assisted_by_id': widget.currentSession.id,
-              'assisted_by_name': widget.currentSession.fullName,
-              'similarity_percent': verification.confidenceScore,
-            },
-          );
-        }
-        throw Exception(verification.errorMessage ?? "Visage non reconnu.");
-      }
-
-      setState(() {
-        _scanStatusText = "Concordance faciale certifiée (${verification.confidenceScore.toStringAsFixed(1)}%)\nValidation du pointage...";
-      });
-
-      // 3. Position satellite sécurisée (Bouclier Anti-Fraude multi-couches)
       final device = await _securityService.getDeviceMetadata();
       final String? currentBssid = await _securityService.getConnectedWifiBssid();
       late VerifiedLocationResult verifiedLoc;
@@ -219,8 +247,7 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
       }
       final Position position = verifiedLoc.position;
 
-      // 4. Création du pointage pour le collègue
-      PunchModel assistedPunch = PunchModel(
+      final assistedPunch = PunchModel(
         userId: colleagueId,
         establishmentId: widget.currentSession.establishmentId,
         type: PunchType.checkIn,
@@ -235,31 +262,34 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
         wifiBssid: currentBssid,
         flagReasons: <String>{
           "ASSISTANCE_DEPANNAGE",
-          "MLKIT_FACE_MATCH_${verification.confidenceScore.round()}",
+          "MLK_GEO_V2_1N_${_matchedScore.round()}",
           "SANS_STOCKAGE_PHOTO",
           ...verifiedLoc.verifiedFlags,
         }.toList(),
       );
 
-      // 5. Enregistrement en base avec flag d'assistance
       await _syncService.savePunchLocally(
         assistedPunch,
         isAssisted: true,
         assistedByEmployeeId: widget.currentSession.id,
       );
 
+      HapticFeedback.heavyImpact();
+      _feedbackChannel.invokeMethod('playSuccessChime').catchError((_) => null);
+
       if (mounted) {
         setState(() {
           _isVerifying = false;
           _verificationSuccess = true;
-          _scanStatusText = "Authentification faciale réussie (${verification.confidenceScore.toStringAsFixed(1)}%)\nPointage validé pour $colleagueName !";
+          _scanStatusText =
+              "Pointage validé pour $colleagueName (${_matchedScore.toStringAsFixed(1)}% Face ID V2) !";
         });
       }
     } catch (e) {
       if (mounted) {
         setState(() {
           _isVerifying = false;
-          _scanStatusText = "Erreur de vérification : ${e.toString().replaceAll("Exception: ", "")}";
+          _scanStatusText = "Erreur : ${e.toString().replaceAll("Exception: ", "")}";
         });
       }
     }
@@ -267,6 +297,9 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
 
   @override
   Widget build(BuildContext context) {
+    final matchedName = _matchedColleague?['full_name']?.toString() ?? '';
+    final matchedMatricule = _matchedColleague?['employee_matricule']?.toString() ?? '';
+
     return Dialog(
       backgroundColor: const Color(0xFF0F172A),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
@@ -278,7 +311,6 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              // En-tête
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -287,10 +319,10 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
                       Container(
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF38BDF8).withOpacity(0.15),
+                          color: const Color(0xFF38BDF8).withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: const Icon(Icons.handshake_rounded, color: Color(0xFF38BDF8), size: 22),
+                        child: const Icon(Icons.face_retouching_natural_rounded, color: Color(0xFF38BDF8), size: 22),
                       ),
                       const SizedBox(width: 10),
                       const Column(
@@ -301,7 +333,7 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
                             style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
                           ),
                           Text(
-                            "Téléphone déchargé / oublié",
+                            "Reconnaissance auto Face ID V2 (>= 90%)",
                             style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
                           ),
                         ],
@@ -315,114 +347,60 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
                 ],
               ),
 
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
 
-              // Sélecteur de collègue
-              if (_isLoadingColleagues)
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: CircularProgressIndicator(color: Color(0xFF38BDF8)),
-                )
-              else if (_colleagues.isEmpty)
+              // Carte de confirmation si un collègue vient d'être identifié automatiquement
+              if (_matchedColleague != null && !_verificationSuccess) ...[
                 Container(
-                  padding: const EdgeInsets.all(12),
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1E293B),
-                    borderRadius: BorderRadius.circular(14),
+                    color: const Color(0xFF064E3B),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0xFF34D399), width: 1.5),
                   ),
-                  child: const Text(
-                    "Aucun autre collègue actif trouvé dans votre établissement.",
-                    style: TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
-                    textAlign: TextAlign.center,
-                  ),
-                )
-              else
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF1E293B),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.white.withOpacity(0.1)),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<Map<String, dynamic>>(
-                      value: _selectedColleague,
-                      isExpanded: true,
-                      dropdownColor: const Color(0xFF1E293B),
-                      icon: const Icon(Icons.arrow_drop_down, color: Color(0xFF38BDF8)),
-                      items: _colleagues.map((col) {
-                        final matricule = col['employee_matricule'] ?? 'SIP-2026';
-                        return DropdownMenuItem<Map<String, dynamic>>(
-                          value: col,
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 14,
-                                backgroundColor: const Color(0xFF3B82F6),
-                                child: Text(
-                                  col['full_name'] != null && col['full_name'].isNotEmpty
-                                      ? col['full_name'][0].toUpperCase()
-                                      : 'C',
-                                  style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      col['full_name'] ?? 'Collaborateur',
-                                      style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
-                                    ),
-                                    Text(
-                                      "Matricule : $matricule • ${(col['face_embedding_vector']?.toString().isNotEmpty == true) ? 'Face ID actif' : 'Face ID manquant'}",
-                                      style: TextStyle(
-                                        color: (col['face_embedding_vector']?.toString().isNotEmpty == true)
-                                            ? const Color(0xFF34D399)
-                                            : const Color(0xFFF59E0B),
-                                        fontSize: 10,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                      onChanged: _isVerifying || _verificationSuccess
-                          ? null
-                          : (val) {
-                              setState(() {
-                                _selectedColleague = val;
-                              });
-                            },
-                    ),
+                  child: Column(
+                    children: [
+                      Text(
+                        "CORRESPONDANCE ${_matchedScore.toStringAsFixed(1)}% • EST-CE BIEN :",
+                        style: const TextStyle(color: Color(0xFF6EE7B7), fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.5),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        matchedName,
+                        style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w900),
+                        textAlign: TextAlign.center,
+                      ),
+                      if (matchedMatricule.isNotEmpty)
+                        Text(
+                          "Matricule : $matchedMatricule",
+                          style: const TextStyle(color: Color(0xFFA7F3D0), fontSize: 11.5, fontFamily: 'monospace'),
+                        ),
+                    ],
                   ),
                 ),
-
-              const SizedBox(height: 18),
+                const SizedBox(height: 14),
+              ],
 
               // Viseur Biométrique Circulaire
               Center(
                 child: Container(
-                  width: 220,
-                  height: 220,
+                  width: 210,
+                  height: 210,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: _verificationSuccess
+                      color: _verificationSuccess || _matchedColleague != null
                           ? const Color(0xFF10B981)
                           : (_isVerifying ? const Color(0xFF38BDF8) : const Color(0xFF64748B)),
                       width: 3,
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: _verificationSuccess
-                            ? const Color(0xFF10B981).withOpacity(0.3)
-                            : const Color(0xFF38BDF8).withOpacity(0.2),
+                        color: (_verificationSuccess || _matchedColleague != null
+                                ? const Color(0xFF10B981)
+                                : const Color(0xFF38BDF8))
+                            .withValues(alpha: 0.25),
                         blurRadius: 20,
                         spreadRadius: 2,
                       ),
@@ -441,8 +419,6 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
                               child: Icon(Icons.face_retouching_natural_rounded, color: Color(0xFF64748B), size: 70),
                             ),
                           ),
-
-                        // Ligne laser animée lors de l'analyse
                         if (_isVerifying)
                           AnimatedBuilder(
                             animation: _scanAnimationController,
@@ -457,10 +433,9 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
                               );
                             },
                           ),
-
                         if (_verificationSuccess)
                           Container(
-                            color: const Color(0xFF10B981).withOpacity(0.4),
+                            color: const Color(0xFF10B981).withValues(alpha: 0.4),
                             child: const Center(
                               child: Icon(Icons.check_circle_rounded, color: Colors.white, size: 72),
                             ),
@@ -473,7 +448,6 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
 
               const SizedBox(height: 14),
 
-              // Statut & Consignes
               Text(
                 _scanStatusText,
                 style: TextStyle(
@@ -486,13 +460,12 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
 
               const SizedBox(height: 10),
 
-              // Règle de Confidentialité (0 Stockage de Photo)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
                   color: const Color(0xFF1E293B),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white.withOpacity(0.06)),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
                 ),
                 child: const Row(
                   children: [
@@ -500,7 +473,7 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        "Confidentialité Garantie : Aucune photo n'est enregistrée sur le serveur. Seule la signature mathématique en mémoire vive est comparée.",
+                        "MLK_GEO_V2 (>= 90%) : Zéro sélection manuelle et zéro photo conservée. L'empreinte est identifiée directement en RAM.",
                         style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10),
                       ),
                     ),
@@ -508,9 +481,8 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
                 ),
               ),
 
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
 
-              // Boutons d'Action
               if (_verificationSuccess)
                 ElevatedButton(
                   onPressed: () => Navigator.pop(context),
@@ -522,6 +494,50 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
                   ),
                   child: const Text("Fermer et retourner à l'accueil", style: TextStyle(fontWeight: FontWeight.bold)),
                 )
+              else if (_matchedColleague != null)
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _isVerifying
+                            ? null
+                            : () => setState(() {
+                                  _matchedColleague = null;
+                                  _matchedScore = 0.0;
+                                  _scanStatusText = "Positionnez à nouveau le visage du collègue.";
+                                }),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF94A3B8),
+                          side: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+                          minimumSize: const Size(0, 46),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        child: const Text("Rescanner"),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton.icon(
+                        onPressed: _isVerifying ? null : _confirmAndSaveAssistedPunch,
+                        icon: _isVerifying
+                            ? const SizedBox(
+                                height: 18,
+                                width: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.check_circle_rounded, size: 18),
+                        label: const Text("Oui, valider le pointage", style: TextStyle(fontWeight: FontWeight.bold)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF10B981),
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(0, 46),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                      ),
+                    ),
+                  ],
+                )
               else
                 Row(
                   children: [
@@ -530,7 +546,8 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
                         onPressed: _isVerifying ? null : () => Navigator.pop(context),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: const Color(0xFF94A3B8),
-                          side: BorderSide(color: Colors.white.withOpacity(0.15)),
+                          side: BorderSide(color: Colors.white.withValues(alpha: 0.15)),
+                          minimumSize: const Size(0, 46),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         ),
                         child: const Text("Annuler"),
@@ -540,9 +557,7 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
                     Expanded(
                       flex: 2,
                       child: ElevatedButton(
-                        onPressed: (_isVerifying || _selectedColleague == null)
-                            ? null
-                            : _processFaceVerificationAndPunch,
+                        onPressed: (_isVerifying || _isLoadingColleagues) ? null : _scanAndIdentifyColleague,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF38BDF8),
                           foregroundColor: const Color(0xFF0F172A),
@@ -561,7 +576,7 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
                                 children: [
                                   Icon(Icons.camera_alt_rounded, size: 18),
                                   SizedBox(width: 6),
-                                  Text("Scanner & Pointer", style: TextStyle(fontWeight: FontWeight.bold)),
+                                  Text("Scanner le visage", style: TextStyle(fontWeight: FontWeight.bold)),
                                 ],
                               ),
                       ),

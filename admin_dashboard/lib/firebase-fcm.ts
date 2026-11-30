@@ -197,11 +197,17 @@ export async function sendFcmTopicNotification(params: {
           data: params.data || {},
           android: {
             priority: 'HIGH',
+            ttl: '86400s',
+            direct_boot_ok: true,
             notification: {
               channel_id: 'pointagepro_urgent_alerts',
               sound: 'default',
+              default_sound: true,
               default_vibrate_timings: true,
+              default_light_settings: true,
               notification_priority: 'PRIORITY_MAX',
+              visibility: 'PUBLIC',
+              notification_count: 1,
             },
           },
         },

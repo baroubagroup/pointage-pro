@@ -32,33 +32,33 @@ export async function GET(request: NextRequest) {
     app: {
       name: 'Watillo (Application Collaborateur Android)',
       package: 'com.barouba.pointage_mobile',
-      currentVersion: '1.2.3',
-      versionCode: 15,
-      minSupportedVersion: '1.2.3',
+      currentVersion: '1.2.4',
+      versionCode: 16,
+      minSupportedVersion: '1.2.4',
       isUpdateRequired: true,
       releaseDate: '2026-11-30',
       apkDownloadUrl: `${baseUrl}/api/app/download?app=employe`,
       apkDirectUrl: `${baseUrl}/apk/watillo-employe.apk`,
       changelog: [
+        'Notifications Push visibles et sonores même écran éteint / verrouillé (réveil d\'écran + canal public)',
         'Signalement anti-fraude SHA-256 immédiat vers le Gérant dès détection Fake GPS (+ file hors-ligne)',
         'Verrouillage visuel et technique strict 30 min avant l\'heure de début (ex: 06h30 pour 07h00)',
-        'Bouclier Anti-Fraude GPS natif 6 couches sans faux positif sur ROM constructeur',
-        'Enforcement strict du Wi-Fi BSSID d\'établissement selon la politique de sécurité'
+        'Bouclier Anti-Fraude GPS natif 6 couches sans faux positif sur ROM constructeur'
       ]
     },
     managerApp: {
       name: 'Watillo Gérant (Application Dirigeant Android)',
       package: 'com.barouba.watillo_gerant',
-      currentVersion: '1.2.1',
-      versionCode: 4,
+      currentVersion: '1.2.2',
+      versionCode: 5,
       minSupportedVersion: '1.0.0',
       releaseDate: '2026-11-30',
       apkDownloadUrl: `${baseUrl}/api/app/download?app=gerant`,
       apkDirectUrl: `${baseUrl}/apk/watillo-gerant.apk`,
       changelog: [
+        'Notifications Push & Anti-Fraude visibles même écran éteint / verrouillé + exemption économie batterie',
         'Actions directes Anti-Fraude en 1 tap (Avertir par Push & Dissocier l\'appareil suspect)',
         'Agrégation directe Supabase 200 dernières alertes Anti-Fraude + vérification auto de mise à jour',
-        'Prise en charge complète des 6 couches d\'alertes anti-fraude GPS & Root/Hook en temps réel',
         'Extraction native de liens Google Maps & Import Excel (.xlsx/.csv) universel'
       ]
     },

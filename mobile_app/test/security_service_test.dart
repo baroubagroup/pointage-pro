@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pointage_mobile/models/employee_session.dart';
+import 'package:pointage_mobile/services/face_recognition_service.dart';
 import 'package:pointage_mobile/services/security_service.dart';
 
 void main() {
@@ -306,6 +307,38 @@ void main() {
       expect(EmployeeSession.isEarlyCheckInLocked(currentMinutes: 23 * 60 + 30, startMinutes: start0015, endMinutes: end0600), isTrue);
       expect(EmployeeSession.isEarlyCheckInLocked(currentMinutes: 23 * 60 + 45, startMinutes: start0015, endMinutes: end0600), isFalse);
       expect(EmployeeSession.isEarlyCheckInLocked(currentMinutes: 20, startMinutes: start0015, endMinutes: end0600), isFalse);
+    });
+  });
+
+  group('FaceRecognitionService MLK_GEO_V2 (Strict >= 90% & 1:N Identification)', () {
+    test('Rejects legacy MLK_GEO_V1 profiles and enforces 90% threshold on MLK_GEO_V2', () {
+      final faceSvc = FaceRecognitionService();
+      expect(FaceRecognitionService.vectorPrefix, 'MLK_GEO_V2:');
+      expect(FaceRecognitionService.minSimilarityThreshold, 90.0);
+
+      final v1Legacy = 'MLK_GEO_V1:${List.filled(16, '0.8000').join(',')}';
+      expect(faceSvc.parseVectorV2(v1Legacy), isNull);
+
+      final baseVals = List<double>.generate(22, (i) => 0.70 + (i % 5) * 0.12);
+      final vecA = 'MLK_GEO_V2:${baseVals.map((v) => v.toStringAsFixed(4)).join(',')}';
+      final vecNearSame = 'MLK_GEO_V2:${baseVals.map((v) => (v * 1.02).toStringAsFixed(4)).join(',')}';
+      final vecDifferent = 'MLK_GEO_V2:${baseVals.asMap().entries.map((e) => (e.key.isEven ? e.value * 0.55 : e.value * 1.65).toStringAsFixed(4)).join(',')}';
+
+      expect(faceSvc.compareVectors(vecA, v1Legacy), 0.0);
+      expect(faceSvc.compareVectors(vecA, vecNearSame), greaterThanOrEqualTo(90.0));
+      expect(faceSvc.compareVectors(vecA, vecDifferent), lessThan(90.0));
+
+      final match = faceSvc.findBestMatch(
+        capturedVector: vecNearSame,
+        candidates: [
+          {'id': 'emp-1', 'full_name': 'Alice Traore', 'face_embedding_vector': v1Legacy},
+          {'id': 'emp-2', 'full_name': 'Benoit Kone', 'face_embedding_vector': vecDifferent},
+          {'id': 'emp-3', 'full_name': 'Chantal Ouedraogo', 'face_embedding_vector': vecA},
+        ],
+      );
+      expect(match, isNotNull);
+      expect(match!.employee['id'], 'emp-3');
+      expect(match.score, greaterThanOrEqualTo(90.0));
     });
   });
 }

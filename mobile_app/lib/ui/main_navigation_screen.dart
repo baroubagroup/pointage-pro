@@ -5,8 +5,10 @@ import '../models/employee_session.dart';
 import '../services/offline_sync_service.dart';
 import '../services/push_notification_service.dart';
 import '../services/smart_reminder_service.dart';
+import '../services/supabase_realtime_service.dart';
 import '../services/update_service.dart';
 import 'clock_in_screen.dart';
+import 'leaderboard_tab.dart';
 import 'stats_tab.dart';
 import 'profile_tab.dart';
 
@@ -26,15 +28,31 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   Timer? _broadcastPollTimer;
   Timer? _sessionSyncTimer;
   StreamSubscription<Map<String, dynamic>>? _fcmSub;
+  StreamSubscription<String>? _realtimeSub;
   bool _isShowingBroadcastDialog = false;
   Map<String, dynamic>? _activeBroadcastBanner;
+  bool _leaderboardEnabled = true;
 
   @override
   void initState() {
     super.initState();
     _session = widget.session;
+    _leaderboardEnabled = OfflineSyncService().leaderboardEnabledNotifier.value;
+    OfflineSyncService().leaderboardEnabledNotifier.addListener(_onLeaderboardPrefChanged);
     _rebuildPages();
     _syncLatestSession();
+
+    // Connexion WebSocket temps réel type WhatsApp (annonces, pointages, justificatifs, classement)
+    SupabaseRealtimeService().start(
+      supabaseUrl: OfflineSyncService().supabaseUrl,
+      anonKey: OfflineSyncService().supabaseAnonKey,
+      orgId: widget.session.orgId,
+    );
+    _realtimeSub = SupabaseRealtimeService().eventsStream.listen((table) {
+      if (!mounted) return;
+      _syncLatestSession();
+      _checkForEmergencyBroadcast();
+    });
 
     // Abonnement FCM au canal de l'organisation + canal personnel pour les messages segmentés et missions
     PushNotificationService().syncOrganizationSubscription(widget.session.orgId, employeeId: widget.session.id);
@@ -70,6 +88,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     });
   }
 
+  void _onLeaderboardPrefChanged() {
+    if (!mounted) return;
+    final enabled = OfflineSyncService().leaderboardEnabledNotifier.value;
+    if (enabled != _leaderboardEnabled) {
+      setState(() {
+        _leaderboardEnabled = enabled;
+      });
+    }
+  }
+
   void _rebuildPages() {
     final mSig = _session.activeMissions.map((m) => '${m['id']}:${m['start_date']}:${m['end_date']}:${m['morning_start']}').join(',');
     final keyStr =
@@ -77,6 +105,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     _pages = [
       ClockInScreen(key: ValueKey('clk_$keyStr'), session: _session),
       StatsTab(key: ValueKey('sts_$keyStr'), session: _session),
+      LeaderboardTab(key: ValueKey('lb_${_session.orgId}'), session: _session),
       ProfileTab(key: ValueKey('prf_$keyStr'), session: _session),
     ];
   }
@@ -94,6 +123,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   @override
   void dispose() {
+    OfflineSyncService().leaderboardEnabledNotifier.removeListener(_onLeaderboardPrefChanged);
+    _realtimeSub?.cancel();
     _broadcastPollTimer?.cancel();
     _sessionSyncTimer?.cancel();
     _fcmSub?.cancel();
@@ -324,7 +355,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           const SizedBox(width: 4),
           Expanded(child: _buildNavItem(1, Icons.insights_rounded, "Activité")),
           const SizedBox(width: 4),
-          Expanded(child: _buildNavItem(2, Icons.person_rounded, "Profil")),
+          Expanded(
+            child: _buildNavItem(
+              2,
+              _leaderboardEnabled ? Icons.emoji_events_rounded : Icons.lock_rounded,
+              "Classement",
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(child: _buildNavItem(3, Icons.person_rounded, "Profil")),
         ],
       ),
     );

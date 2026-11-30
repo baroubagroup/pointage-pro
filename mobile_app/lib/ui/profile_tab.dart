@@ -80,12 +80,22 @@ class _ProfileTabState extends State<ProfileTab> {
       builder: (ctx) => _FaceCaptureModal(
         onCaptureSuccess: (newVector, photoPath) async {
           setState(() => _isUpdatingFace = true);
-          final savedPath = await OfflineSyncService().saveLocalProfilePhoto(_currentSession.id, photoPath);
           final res = await OfflineSyncService().updateFaceSignature(
             employeeId: _currentSession.id,
             newVector: newVector,
             currentUpdateCount: _currentSession.faceUpdateCount,
+            orgId: _currentSession.orgId,
+            orgCode: _currentSession.orgCode,
+            employeeName: _currentSession.fullName,
           );
+          String? savedPath;
+          if (res['success'] == true) {
+            savedPath = await OfflineSyncService().saveLocalProfilePhoto(_currentSession.id, photoPath);
+          } else {
+            try {
+              await File(photoPath).delete();
+            } catch (_) {}
+          }
           if (mounted) {
             setState(() {
               _isUpdatingFace = false;

@@ -60,6 +60,8 @@ class ManagerApiService {
       'OUT_OF_GEOFENCE_ATTEMPT': 'Tentative de pointage hors du périmètre autorisé',
       'LATE_CHECKOUT_SUSPICION': 'Départ anormalement tardif (> +30 min après fin prévue)',
       'FACE_MISMATCH_ASSISTED': 'Échec de vérification faciale en pointage assisté',
+      'FACE_DUPLICATE_ATTEMPT': 'Tentative d\'enrôlement de visage déjà lié à un autre compte',
+      'DAY_REOPENED_EXCEPTION': 'Réouverture exceptionnelle d\'une journée clôturée (1×/jour)',
       'MULTI_ACCOUNT_DEVICE_ATTEMPT': 'Tentative multi-comptes sur un même téléphone',
     };
     return labels[cleanCode] ?? (cleanCode.isNotEmpty ? cleanCode : 'Anomalie de sécurité détectée');
@@ -78,6 +80,8 @@ class ManagerApiService {
   String _backupSupabaseAnonKey = '';
   String _apiBaseUrl = _defaultApiBaseUrl;
 
+  String get supabaseUrl => _supabaseUrl;
+  String get supabaseAnonKey => _apiKey;
   String get apiBaseUrl => _apiBaseUrl;
   Database? _db;
 
@@ -366,29 +370,47 @@ class ManagerApiService {
       } catch (_) {}
     }
 
-    // Synthèse anti-fraude 3 paliers directe depuis Supabase + fusion /api/fraud/summary
+    // Synthèse anti-fraude 3 paliers directe depuis Supabase + gestion acquittement (non persistant)
+    final scOrg = org?['security_config'] is Map ? Map<String, dynamic>.from(org!['security_config']) : <String, dynamic>{};
+    final ackAllBefore = scOrg['acknowledged_all_fraud_before']?.toString() ?? '';
+    final ackMap = scOrg['acknowledged_fraud_employees'] is Map
+        ? Map<String, dynamic>.from(scOrg['acknowledged_fraud_employees'])
+        : <String, dynamic>{};
+
     final cutoff = DateTime.now().toUtc().subtract(const Duration(days: 30));
     final Map<String, Map<String, dynamic>> byEmp = {};
     int totalEventsDirect = 0;
     for (final ev in mergedAuditLogs) {
       if (ev['event_type'] != 'FRAUD_SUSPICION') continue;
-      final createdAt = DateTime.tryParse(ev['created_at']?.toString() ?? '')?.toUtc();
+      final createdAtRaw = ev['created_at']?.toString() ?? '';
+      final createdAt = DateTime.tryParse(createdAtRaw)?.toUtc();
       if (createdAt != null && createdAt.isBefore(cutoff)) continue;
       final d = ev['details'];
       if (d is! Map) continue;
       final empId = (d['employee_id']?.toString() ?? ev['actor_identifier']?.toString() ?? '').trim();
       if (empId.isEmpty) continue;
       totalEventsDirect++;
-      final cur = byEmp.putIfAbsent(empId, () => {
-            'employee_id': empId,
-            'employee_name': d['employee_name']?.toString() ?? ev['actor_name']?.toString() ?? 'Collaborateur',
-            'occurrences': 0,
-            'total_score': 0,
-            'last_reason': translateFraudReason(
-              d['reason_code']?.toString(),
-              d['reason_label']?.toString(),
-            ),
-          });
+      final empAck = ackMap[empId]?.toString() ?? '';
+      final ackList = [ackAllBefore, empAck].where((s) => s.isNotEmpty).toList()..sort();
+      final effectiveAck = ackList.isNotEmpty ? ackList.last : '';
+      final ackDt = effectiveAck.isNotEmpty ? DateTime.tryParse(effectiveAck)?.toUtc() : null;
+
+      final cur = byEmp.putIfAbsent(empId, () {
+        final isAck = ackDt != null && createdAt != null && !createdAt.isAfter(ackDt);
+        return {
+          'employee_id': empId,
+          'employee_name': d['employee_name']?.toString() ?? ev['actor_name']?.toString() ?? 'Collaborateur',
+          'occurrences': 0,
+          'total_score': 0,
+          'last_at': createdAtRaw,
+          'is_acknowledged': isAck,
+          'acknowledged_at': effectiveAck.isNotEmpty ? effectiveAck : null,
+          'last_reason': translateFraudReason(
+            d['reason_code']?.toString(),
+            d['reason_label']?.toString(),
+          ),
+        };
+      });
       cur['occurrences'] = (cur['occurrences'] as int) + 1;
       cur['total_score'] = (cur['total_score'] as int) + ((d['score_delta'] as num?)?.toInt() ?? 20);
     }
@@ -400,10 +422,16 @@ class ManagerApiService {
     }).toList()
       ..sort((a, b) => (b['total_score'] as int).compareTo(a['total_score'] as int));
 
+    final activeSuspectsDirect = suspectsDirect.where((s) => s['is_acknowledged'] != true).toList();
+    final totalActiveEventsDirect = activeSuspectsDirect.fold<int>(0, (acc, s) => acc + ((s['occurrences'] as int?) ?? 0));
+
     Map<String, dynamic> fraudSummary = {
       'suspects': suspectsDirect,
-      'critical_count': suspectsDirect.where((s) => s['tier'] == 'CRITICAL').length,
-      'moderate_count': suspectsDirect.where((s) => s['tier'] == 'MODERATE').length,
+      'active_suspects': activeSuspectsDirect,
+      'active_count': activeSuspectsDirect.length,
+      'total_active_events': totalActiveEventsDirect,
+      'critical_count': activeSuspectsDirect.where((s) => s['tier'] == 'CRITICAL').length,
+      'moderate_count': activeSuspectsDirect.where((s) => s['tier'] == 'MODERATE').length,
       'total_events': totalEventsDirect,
     };
 
@@ -415,7 +443,7 @@ class ManagerApiService {
         final fJson = jsonDecode(fResp.body);
         if (fJson is Map && fJson['success'] == true) {
           final apiEvents = (fJson['total_events'] as num?)?.toInt() ?? 0;
-          if (apiEvents >= totalEventsDirect) {
+          if (apiEvents >= totalEventsDirect && fJson.containsKey('active_suspects')) {
             fraudSummary = Map<String, dynamic>.from(fJson);
           }
         }
@@ -995,6 +1023,500 @@ class ManagerApiService {
       'delivery_mode': 'supabase_live_sync',
       'fcm_sent': false,
       'broadcast': announcement,
+    };
+  }
+
+  /// Acquitte/ferme une ou toutes les alertes anti-fraude (sans effacer le journal d'audit SHA-256).
+  Future<bool> dismissFraudAlert({
+    required String orgId,
+    String? employeeId,
+    bool dismissAll = false,
+    String managerName = 'Direction',
+  }) async {
+    try {
+      final resp = await http
+          .post(
+            Uri.parse('$_apiBaseUrl/api/fraud/dismiss'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'org_id': orgId,
+              if (employeeId != null && employeeId.isNotEmpty) 'employee_id': employeeId,
+              'dismiss_all': dismissAll,
+              'manager_name': managerName,
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        return true;
+      }
+    } catch (_) {}
+
+    // Fallback direct Supabase REST
+    try {
+      final orgResp = await http
+          .get(Uri.parse('$_supabaseUrl/rest/v1/pointage_organizations?id=eq.$orgId&select=id,security_config&limit=1'), headers: _headers)
+          .timeout(const Duration(seconds: 8));
+      if (orgResp.statusCode != 200) return false;
+      final rows = jsonDecode(orgResp.body) as List<dynamic>;
+      if (rows.isEmpty) return false;
+      final rawSc = rows.first['security_config'];
+      final sc = rawSc is Map ? Map<String, dynamic>.from(rawSc) : <String, dynamic>{};
+      final ackMap = sc['acknowledged_fraud_employees'] is Map
+          ? Map<String, dynamic>.from(sc['acknowledged_fraud_employees'])
+          : <String, dynamic>{};
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      if (dismissAll) {
+        sc['acknowledged_all_fraud_before'] = nowIso;
+      } else if (employeeId != null && employeeId.isNotEmpty) {
+        ackMap[employeeId] = nowIso;
+      }
+      sc['acknowledged_fraud_employees'] = ackMap;
+
+      final patchResp = await http
+          .patch(
+            Uri.parse('$_supabaseUrl/rest/v1/pointage_organizations?id=eq.$orgId'),
+            headers: _headers,
+            body: jsonEncode({'security_config': sc}),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (patchResp.statusCode >= 200 && patchResp.statusCode < 300) {
+        await recordAuditEvent(
+          orgId: orgId,
+          eventType: 'FRAUD_ALERT_ACKNOWLEDGED',
+          severity: 'INFO',
+          details: {
+            'dismiss_all': dismissAll,
+            'target_employee_id': employeeId,
+            'manager_name': managerName,
+            'acknowledged_at': nowIso,
+          },
+        );
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// Charge le classement ponctualité (API Vercel ou calcul direct Supabase en fallback).
+  Future<Map<String, dynamic>> fetchLeaderboard({
+    required String orgId,
+    String period = 'month',
+    String? customStart,
+    String? customEnd,
+    String siteId = 'ALL',
+  }) async {
+    final params = <String, String>{
+      'org_id': orgId,
+      'period': period,
+      if (customStart != null && customStart.isNotEmpty) 'start': customStart,
+      if (customEnd != null && customEnd.isNotEmpty) 'end': customEnd,
+      if (siteId.isNotEmpty && siteId != 'ALL') 'site_id': siteId,
+    };
+    final query = params.entries.map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value)}').join('&');
+
+    try {
+      final resp = await http
+          .get(Uri.parse('$_apiBaseUrl/api/leaderboard?$query'))
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map && decoded['success'] == true) {
+          return Map<String, dynamic>.from(decoded);
+        }
+      }
+    } catch (_) {}
+
+    // Fallback direct Supabase REST aligné V2 (4 grades, 3 zones d'arrivée, critères dynamiques, malus illimité)
+    final nowUtc = DateTime.now().toUtc();
+    final today = DateTime.utc(nowUtc.year, nowUtc.month, nowUtc.day);
+    DateTime start = DateTime.utc(today.year, today.month, 1);
+    DateTime end = today;
+    switch (period) {
+      case 'today':
+        start = today;
+        end = today;
+        break;
+      case 'yesterday':
+        start = today.subtract(const Duration(days: 1));
+        end = start;
+        break;
+      case 'week':
+        start = today.subtract(Duration(days: today.weekday - 1));
+        end = today;
+        break;
+      case 'year':
+        start = DateTime.utc(today.year, 1, 1);
+        end = today;
+        break;
+      case 'custom':
+        final ps = DateTime.tryParse(customStart ?? '');
+        final pe = DateTime.tryParse(customEnd ?? '');
+        start = ps != null ? DateTime.utc(ps.year, ps.month, ps.day) : today;
+        end = pe != null ? DateTime.utc(pe.year, pe.month, pe.day) : start;
+        if (end.isBefore(start)) {
+          final t = start;
+          start = end;
+          end = t;
+        }
+        if (end.isAfter(today)) end = today;
+        break;
+    }
+
+    final spanDays = end.difference(start).inDays;
+    DateTime prevStart = start;
+    DateTime prevEnd = end;
+    if (period == 'week') {
+      prevStart = start.subtract(const Duration(days: 7));
+      prevEnd = end.subtract(const Duration(days: 7));
+    } else if (period == 'month') {
+      final pmY = start.month == 1 ? start.year - 1 : start.year;
+      final pmM = start.month == 1 ? 12 : start.month - 1;
+      final prevLastDay = DateTime.utc(pmY, pmM + 1, 0).day;
+      prevStart = DateTime.utc(pmY, pmM, 1);
+      prevEnd = DateTime.utc(pmY, pmM, end.day > prevLastDay ? prevLastDay : end.day);
+    } else if (period == 'year') {
+      prevStart = DateTime.utc(start.year - 1, 1, 1);
+      prevEnd = DateTime.utc(end.year - 1, end.month, end.day);
+    } else {
+      prevEnd = start.subtract(const Duration(days: 1));
+      prevStart = prevEnd.subtract(Duration(days: spanDays));
+    }
+
+    final prevStartIso = DateTime.utc(prevStart.year, prevStart.month, prevStart.day, 0, 0, 0).toIso8601String();
+    final endIso = DateTime.utc(end.year, end.month, end.day, 23, 59, 59).toIso8601String();
+    final res = await Future.wait([
+      http.get(Uri.parse('$_supabaseUrl/rest/v1/pointage_organizations?id=eq.$orgId&select=security_config&limit=1'), headers: _headers),
+      http.get(Uri.parse('$_supabaseUrl/rest/v1/pointage_employees?org_id=eq.$orgId&is_active=eq.true&select=*'), headers: _headers),
+      http.get(Uri.parse('$_supabaseUrl/rest/v1/pointage_schedules?org_id=eq.$orgId&is_active=eq.true&select=*'), headers: _headers),
+      http.get(
+        Uri.parse('$_supabaseUrl/rest/v1/pointage_logs?org_id=eq.$orgId&recorded_at_utc=gte.$prevStartIso&recorded_at_utc=lte.$endIso&select=id,employee_id,punch_type,status,late_minutes,recorded_at_utc&limit=10000'),
+        headers: _headers,
+      ),
+    ]);
+
+    Map<String, dynamic> secCfg = {};
+    if (res[0].statusCode == 200) {
+      final list = jsonDecode(res[0].body) as List<dynamic>;
+      if (list.isNotEmpty && list.first['security_config'] is Map) {
+        secCfg = Map<String, dynamic>.from(list.first['security_config']);
+      }
+    }
+    final employees = res[1].statusCode == 200 ? List<Map<String, dynamic>>.from(jsonDecode(res[1].body)) : <Map<String, dynamic>>[];
+    final schedules = res[2].statusCode == 200 ? List<Map<String, dynamic>>.from(jsonDecode(res[2].body)) : <Map<String, dynamic>>[];
+    final allLogs = res[3].statusCode == 200 ? List<Map<String, dynamic>>.from(jsonDecode(res[3].body)) : <Map<String, dynamic>>[];
+
+    final trackBreaks = secCfg['leaderboard_track_breaks'] == true;
+    final trackDeparture = secCfg['leaderboard_track_departure'] == true;
+    final holidays = <String>{};
+    if (secCfg['holidays'] is List) {
+      for (final h in secCfg['holidays']) {
+        final d = (h is Map ? h['date']?.toString() : null) ?? '';
+        if (d.length >= 10) holidays.add(d.substring(0, 10));
+      }
+    }
+    final approvedLeaves = (secCfg['approved_leaves'] is List ? secCfg['approved_leaves'] as List : const [])
+        .whereType<Map>()
+        .where((l) => (l['status']?.toString() ?? 'APPROVED').toUpperCase() != 'CANCELLED')
+        .toList();
+    final activeMissions = (secCfg['missions'] is List ? secCfg['missions'] as List : const [])
+        .whereType<Map>()
+        .where((m) => m['is_active'] != false)
+        .toList();
+
+    bool isDateInLeave(String empId, String dk) {
+      for (final lv in approvedLeaves) {
+        final te = lv['employee_id']?.toString() ?? '';
+        if (lv['applies_to_all'] != true && te != 'ALL' && te != empId) continue;
+        final sd = lv['start_date']?.toString() ?? '';
+        final ed = lv['end_date']?.toString() ?? sd;
+        if (sd.length >= 10 && dk.compareTo(sd.substring(0, 10)) >= 0 && dk.compareTo(ed.substring(0, 10)) <= 0) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    Map? missionForEmpDate(String empId, String dk) {
+      for (final m in activeMissions) {
+        final sd = m['start_date']?.toString() ?? '';
+        final ed = m['end_date']?.toString() ?? sd;
+        if (sd.length < 10 || dk.compareTo(sd.substring(0, 10)) < 0 || dk.compareTo(ed.substring(0, 10)) > 0) continue;
+        if (m['assign_all'] == true) return m;
+        final ids = (m['employee_ids'] is List ? m['employee_ids'] as List : const []).map((e) => e.toString()).toSet();
+        if (ids.contains(empId)) return m;
+      }
+      return null;
+    }
+    final schedMap = {for (final s in schedules) if (s['id'] != null) s['id'].toString(): s};
+    final scopedEmps = siteId != 'ALL'
+        ? employees.where((e) => e['default_establishment_id']?.toString() == siteId).toList()
+        : employees;
+
+    int parseMin(String? v, int fb) {
+      if (v == null || v.trim().isEmpty) return fb;
+      final parts = v.trim().split(':');
+      final h = int.tryParse(parts[0]);
+      final m = parts.length > 1 ? int.tryParse(parts[1]) : 0;
+      return (h != null && m != null) ? h * 60 + m : fb;
+    }
+
+    String normPunch(dynamic raw) {
+      final s = (raw?.toString() ?? '').trim().toUpperCase();
+      if (s == 'CHECK_IN' || s == 'CHECKIN' || s == 'IN') return 'CHECK_IN';
+      if (s == 'CHECK_OUT' || s == 'CHECKOUT' || s == 'OUT') return 'CHECK_OUT';
+      if (s == 'BREAK_START' || s == 'BREAKSTART' || s == 'BREAK') return 'BREAK_START';
+      if (s == 'BREAK_END' || s == 'BREAKEND') return 'BREAK_END';
+      return 'OTHER';
+    }
+
+    List<Map<String, dynamic>> scoreWindow(DateTime wStart, DateTime wEnd, List<Map<String, dynamic>> wLogs) {
+      final byEmpDay = <String, Map<String, List<Map<String, dynamic>>>>{};
+      for (final l in wLogs) {
+        final eid = l['employee_id']?.toString() ?? '';
+        final dt = DateTime.tryParse(l['recorded_at_utc']?.toString() ?? '')?.toUtc();
+        if (eid.isEmpty || dt == null) continue;
+        final dk = '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+        byEmpDay.putIfAbsent(eid, () => {}).putIfAbsent(dk, () => []).add({...l, '_dt': dt, '_min': dt.hour * 60 + dt.minute});
+      }
+      final todayDk = '${nowUtc.year}-${nowUtc.month.toString().padLeft(2, '0')}-${nowUtc.day.toString().padLeft(2, '0')}';
+      final nowMin = nowUtc.hour * 60 + nowUtc.minute;
+
+      final list = scopedEmps.map((emp) {
+        final empId = emp['id'].toString();
+        final sched = schedMap[emp['schedule_id']?.toString() ?? ''];
+        final workDays = (sched?['working_days'] is List && (sched!['working_days'] as List).isNotEmpty)
+            ? (sched['working_days'] as List).map((e) => (e as num).toInt()).toSet()
+            : {1, 2, 3, 4, 5};
+        final baseCat = sched?['category']?.toString().trim() ?? '';
+        final baseStartMin = parseMin(sched?['morning_start']?.toString(), 8 * 60);
+        final baseTol = (sched?['tolerance_minutes'] as num?)?.toInt() ?? 15;
+        final baseLunchStart = parseMin((sched?['lunch_start'] ?? sched?['morning_end'])?.toString(), 12 * 60);
+        final baseLunchEnd = parseMin((sched?['lunch_end'] ?? sched?['afternoon_start'])?.toString(), 14 * 60);
+        final baseEndMin = parseMin(sched?['afternoon_end']?.toString(), 17 * 60);
+        final empDays = byEmpDay[empId] ?? {};
+
+        int expectedDays = 0, presentDays = 0, excusedLeaveDays = 0, onTime = 0, exactOnTime = 0, inTolerance = 0, totalEarlyMins = 0, late = 0, lateMins = 0;
+        int brkIssues = 0, missingBrks = 0, brkOverMins = 0, earlyDepCount = 0, missingCheckouts = 0, earlyDepMins = 0;
+        double weightedPunc = 0.0, expectedHrsAccum = 0.0;
+
+        DateTime cur = DateTime.utc(wStart.year, wStart.month, wStart.day);
+        final lim = DateTime.utc(wEnd.year, wEnd.month, wEnd.day);
+        while (!cur.isAfter(lim)) {
+          final dk = '${cur.year}-${cur.month.toString().padLeft(2, '0')}-${cur.day.toString().padLeft(2, '0')}';
+          final dayLogs = empDays[dk];
+          final mission = missionForEmpDate(empId, dk);
+          final onLeave = isDateInLeave(empId, dk);
+          final isWd = (workDays.contains(cur.weekday) || mission != null) && !holidays.contains(dk);
+
+          if (onLeave && (dayLogs == null || dayLogs.isEmpty)) {
+            if (isWd) excusedLeaveDays++;
+            cur = cur.add(const Duration(days: 1));
+            continue;
+          }
+
+          final cat = (mission?['category']?.toString() ?? baseCat).trim();
+          final startMin = parseMin(mission?['morning_start']?.toString(), baseStartMin);
+          final tol = (mission?['tolerance_minutes'] as num?)?.toInt() ?? baseTol;
+          final lunchStartMin = parseMin(mission?['lunch_start']?.toString(), baseLunchStart);
+          final lunchEndMin = parseMin(mission?['lunch_end']?.toString(), baseLunchEnd);
+          final endMin = parseMin(mission?['afternoon_end']?.toString(), baseEndMin);
+          final hasSplitBreak = cat != 'Continu' && cat != 'Arrivée seule' && cat != 'Départ seul' && lunchEndMin > lunchStartMin;
+          final plannedBrkDur = (lunchEndMin - lunchStartMin) > 15 ? (lunchEndMin - lunchStartMin) : 15;
+          final dayHrs = ((endMin - startMin - (hasSplitBreak ? plannedBrkDur : 0)) / 60.0).clamp(1.0, 16.0);
+
+          if (isWd) {
+            expectedDays++;
+            expectedHrsAccum += dayHrs;
+          }
+          if (dayLogs != null && dayLogs.isNotEmpty) {
+            presentDays++;
+            dayLogs.sort((a, b) => (a['_dt'] as DateTime).compareTo(b['_dt'] as DateTime));
+            final ci = dayLogs.firstWhere((l) => normPunch(l['punch_type']) == 'CHECK_IN', orElse: () => dayLogs.first);
+            final inMin = ci['_min'] as int;
+            final st = ci['status']?.toString().toUpperCase() ?? '';
+            double arrCredit = 0.0;
+            if (inMin <= startMin && st != 'LATE') {
+              arrCredit = 1.0;
+              exactOnTime++;
+              onTime++;
+              final eDiff = startMin - inMin;
+              if (eDiff > 0) totalEarlyMins += eDiff > 30 ? 30 : eDiff;
+            } else if (inMin <= startMin + tol && st != 'LATE') {
+              arrCredit = 0.8;
+              inTolerance++;
+              onTime++;
+            } else {
+              late++;
+              final recLate = (ci['late_minutes'] as num?)?.toInt() ?? 0;
+              final diff = inMin - (startMin + tol);
+              lateMins += recLate > 0 ? recLate : (diff > 0 ? diff : 1);
+            }
+
+            final brkClosed = dk.compareTo(todayDk) < 0 || (dk == todayDk && nowMin >= lunchEndMin + 30);
+            final evalBrk = trackBreaks && hasSplitBreak && brkClosed;
+            double brkCredit = 1.0;
+            if (evalBrk) {
+              final brkOut = dayLogs.cast<Map<String, dynamic>?>().firstWhere((l) => normPunch(l?['punch_type']) == 'BREAK_START', orElse: () => null);
+              final brkIn = dayLogs.reversed.cast<Map<String, dynamic>?>().firstWhere((l) => normPunch(l?['punch_type']) == 'BREAK_END', orElse: () => null);
+              if (brkOut != null && brkIn != null) {
+                final bOutMin = brkOut['_min'] as int;
+                final bInMin = brkIn['_min'] as int;
+                final eLeave = (lunchStartMin - bOutMin) > 0 ? (lunchStartMin - bOutMin) : 0;
+                final lBack = (bInMin - lunchEndMin) > 0 ? (bInMin - lunchEndMin) : 0;
+                final exDur = ((bInMin - bOutMin) - plannedBrkDur) > 0 ? ((bInMin - bOutMin) - plannedBrkDur) : 0;
+                final over = (eLeave + lBack) > exDur ? (eLeave + lBack) : exDur;
+                if (over <= 0) {
+                  brkCredit = 1.0;
+                } else if (over <= 5) {
+                  brkCredit = 0.75;
+                  brkOverMins += over;
+                } else {
+                  brkCredit = 0.0;
+                  brkIssues++;
+                  brkOverMins += over;
+                }
+              } else {
+                brkCredit = 0.0;
+                missingBrks++;
+                brkOverMins += brkOut != null ? 45 : 30;
+              }
+            }
+
+            final shiftClosed = dk.compareTo(todayDk) < 0 || (dk == todayDk && nowMin >= endMin + 30);
+            final evalDep = trackDeparture && shiftClosed;
+            double depCredit = 1.0;
+            if (evalDep) {
+              final co = dayLogs.reversed.cast<Map<String, dynamic>?>().firstWhere((l) => normPunch(l?['punch_type']) == 'CHECK_OUT', orElse: () => null);
+              if (co != null) {
+                final outMin = co['_min'] as int;
+                if (outMin >= endMin) {
+                  depCredit = 1.0;
+                } else {
+                  depCredit = 0.0;
+                  earlyDepCount++;
+                  earlyDepMins += (endMin - outMin) > 0 ? (endMin - outMin) : 1;
+                }
+              } else {
+                depCredit = 0.0;
+                missingCheckouts++;
+                earlyDepMins += 60;
+              }
+            }
+
+            double dayCredit = arrCredit;
+            if (evalBrk && evalDep) {
+              dayCredit = arrCredit * 0.50 + brkCredit * 0.20 + depCredit * 0.30;
+            } else if (evalDep) {
+              dayCredit = arrCredit * 0.60 + depCredit * 0.40;
+            } else if (evalBrk) {
+              dayCredit = arrCredit * 0.65 + brkCredit * 0.35;
+            }
+            weightedPunc += dayCredit;
+          }
+          cur = cur.add(const Duration(days: 1));
+        }
+
+        final dailyHrs = expectedDays > 0 ? (expectedHrsAccum / expectedDays) : ((baseEndMin - baseStartMin) / 60.0).clamp(1.0, 16.0);
+        final effExpected = expectedDays > presentDays ? expectedDays : presentDays;
+        final absentDays = expectedDays > presentDays ? expectedDays - presentDays : 0;
+        final attRate = effExpected > 0 ? ((presentDays / effExpected) * 100).round().clamp(0, 100) : 100;
+        final puncRate = effExpected > 0 ? ((weightedPunc / effExpected) * 100).round().clamp(0, 100) : (excusedLeaveDays > 0 ? 100 : 0);
+        final extraPenaltyMins = lateMins + brkOverMins + earlyDepMins;
+        final totalLostMins = extraPenaltyMins + absentDays * (dailyHrs * 60).round();
+        final absHours = (((absentDays * dailyHrs) + (extraPenaltyMins / 60.0)) * 10).round() / 10.0;
+        final malus = effExpected > 0 ? totalLostMins / (2.0 * effExpected) : 0.0;
+        final rawTrophies = effExpected > 0 ? (puncRate * 0.85 + attRate * 0.15 - malus).round() : 0;
+        final trophies = rawTrophies > 100 ? 100 : rawTrophies;
+        final league = (presentDays <= 0 || puncRate < 75 || trophies < 75)
+            ? 'Hors cadence'
+            : (puncRate >= 100 && trophies >= 100)
+                ? 'Irréprochable'
+                : (puncRate >= 90 && trophies >= 90 ? 'Exemplaire' : 'Régulier');
+        final avgEarlyMins = exactOnTime > 0 ? (totalEarlyMins / exactOnTime).round() : 0;
+
+        return {
+          'rank': 0,
+          'prev_rank': 0,
+          'rank_delta': 0,
+          'employee_id': empId,
+          'full_name': emp['full_name']?.toString() ?? 'Collaborateur',
+          'matricule': emp['employee_matricule']?.toString() ?? '',
+          'establishment_id': emp['default_establishment_id']?.toString() ?? '',
+          'expected_days': expectedDays,
+          'present_days': presentDays,
+          'excused_leave_days': excusedLeaveDays,
+          'on_time_count': onTime,
+          'exact_on_time_days': exactOnTime,
+          'in_tolerance_days': inTolerance,
+          'avg_early_minutes': avgEarlyMins,
+          'total_early_minutes': totalEarlyMins,
+          'late_count': late,
+          'absent_days': absentDays,
+          'late_minutes': lateMins,
+          'break_issue_count': brkIssues,
+          'missing_break_count': missingBrks,
+          'break_overshoot_minutes': brkOverMins,
+          'early_departure_count': earlyDepCount,
+          'missing_checkout_count': missingCheckouts,
+          'early_departure_minutes': earlyDepMins,
+          'absence_hours': absHours,
+          'punctuality_rate': puncRate,
+          'attendance_rate': attRate,
+          'trophies': trophies,
+          'league': league,
+        };
+      }).toList();
+
+      list.sort((a, b) {
+        final t = (b['trophies'] as int).compareTo(a['trophies'] as int);
+        if (t != 0) return t;
+        final p = (b['punctuality_rate'] as int).compareTo(a['punctuality_rate'] as int);
+        if (p != 0) return p;
+        final ab = (a['absent_days'] as int).compareTo(b['absent_days'] as int);
+        if (ab != 0) return ab;
+        final la = (a['late_minutes'] as int) + (a['break_overshoot_minutes'] as int) + (a['early_departure_minutes'] as int);
+        final lb = (b['late_minutes'] as int) + (b['break_overshoot_minutes'] as int) + (b['early_departure_minutes'] as int);
+        if (la != lb) return la.compareTo(lb);
+        final ex = (b['exact_on_time_days'] as int).compareTo(a['exact_on_time_days'] as int);
+        if (ex != 0) return ex;
+        return (b['total_early_minutes'] as int).compareTo(a['total_early_minutes'] as int);
+      });
+      for (int i = 0; i < list.length; i++) {
+        list[i]['rank'] = i + 1;
+      }
+      return list;
+    }
+
+    final startBoundary = DateTime.utc(start.year, start.month, start.day, 0, 0, 0);
+    final prevEndBoundary = DateTime.utc(prevEnd.year, prevEnd.month, prevEnd.day, 23, 59, 59, 999);
+    final currentLogs = <Map<String, dynamic>>[];
+    final prevLogs = <Map<String, dynamic>>[];
+    for (final l in allLogs) {
+      final dt = DateTime.tryParse(l['recorded_at_utc']?.toString() ?? '')?.toUtc();
+      if (dt == null) continue;
+      if (!dt.isBefore(startBoundary)) currentLogs.add(l);
+      if (!dt.isAfter(prevEndBoundary)) prevLogs.add(l);
+    }
+
+    final rankings = scoreWindow(start, end, currentLogs);
+    final prevRankings = scoreWindow(prevStart, prevEnd, prevLogs);
+    final prevMap = {for (final p in prevRankings) p['employee_id'].toString(): p['rank'] as int};
+    for (final r in rankings) {
+      final pr = prevMap[r['employee_id'].toString()] ?? (r['rank'] as int);
+      r['prev_rank'] = pr;
+      r['rank_delta'] = pr - (r['rank'] as int);
+    }
+
+    return {
+      'success': true,
+      'leaderboard_enabled': secCfg['leaderboard_enabled'] != false,
+      'criteria': {
+        'track_arrival': true,
+        'track_breaks': trackBreaks,
+        'track_departure': trackDeparture,
+      },
+      'period': period,
+      'rankings': rankings,
     };
   }
 

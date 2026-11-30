@@ -21,14 +21,20 @@ class ManagerReminderService {
     channelDescription: 'Synthèse quotidienne des présences et non-pointés',
     importance: Importance.high,
     priority: Priority.high,
+    visibility: NotificationVisibility.public,
   );
 
   static const _alertChannel = AndroidNotificationDetails(
-    'watillo_manager_alerts',
-    'Alertes RH & Anti-Fraude',
-    channelDescription: 'Justificatifs en attente et anomalies de pointage',
+    'pointagepro_urgent_alerts',
+    'Alertes Direction & Arbitrages',
+    channelDescription: 'Notifications push prioritaires pour le Gérant Watillo',
     importance: Importance.max,
-    priority: Priority.high,
+    priority: Priority.max,
+    visibility: NotificationVisibility.public,
+    category: AndroidNotificationCategory.alarm,
+    playSound: true,
+    enableVibration: true,
+    enableLights: true,
   );
 
   Future<void> initialize() async {

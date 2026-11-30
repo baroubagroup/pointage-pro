@@ -33,5 +33,13 @@ void main() {
       ManagerApiService.translateFraudReason('MOCK_GPS_DETECTED', 'Label personnalisé backend'),
       'Label personnalisé backend',
     );
+    expect(
+      ManagerApiService.translateFraudReason('FACE_DUPLICATE_ATTEMPT'),
+      contains('visage'),
+    );
+    expect(
+      ManagerApiService.translateFraudReason('DAY_REOPENED_EXCEPTION'),
+      contains('Réouverture'),
+    );
   });
 }

@@ -297,10 +297,13 @@ export default function MaquetteGerantPage() {
   // Suspicions de Fraude 3 paliers (/api/fraud/summary)
   const [fraudSummary, setFraudSummary] = useState<{
     suspects: any[];
+    active_suspects?: any[];
+    active_count?: number;
     critical_count: number;
     moderate_count: number;
     total_events: number;
-  }>({ suspects: [], critical_count: 0, moderate_count: 0, total_events: 0 });
+  }>({ suspects: [], active_suspects: [], active_count: 0, critical_count: 0, moderate_count: 0, total_events: 0 });
+  const [auditSearchQuery, setAuditSearchQuery] = useState('');
   const [lastCodeRegenAt, setLastCodeRegenAt] = useState<string | null>(null);
   const [showRegenCodeConfirm, setShowRegenCodeConfirm] = useState(false);
   const [downloadingPosterMode, setDownloadingPosterMode] = useState<'png' | 'pdf' | null>(null);
@@ -555,6 +558,8 @@ export default function MaquetteGerantPage() {
             if (d?.success) {
               setFraudSummary({
                 suspects: d.suspects || [],
+                active_suspects: d.active_suspects || d.suspects || [],
+                active_count: d.active_count ?? (d.active_suspects?.length ?? 0),
                 critical_count: d.critical_count || 0,
                 moderate_count: d.moderate_count || 0,
                 total_events: d.total_events || 0,
@@ -2826,9 +2831,10 @@ export default function MaquetteGerantPage() {
   });
 
   const pendingCount = justifications.filter(j => j.status === 'PENDING').length;
+  const activeFraudCount = fraudSummary.active_count ?? (fraudSummary.active_suspects?.length ?? fraudSummary.suspects.filter((s: any) => !s.is_acknowledged).length);
   const presentCount = punches.filter(p => p.status === 'VALIDATED').length;
   const lateCount = punches.filter(p => p.status === 'LATE').length;
-  const alertCount = punches.filter(p => p.status === 'ALERT').length;
+  const alertCount = punches.filter(p => p.status === 'ALERT').length + activeFraudCount;
   const totalEmployees = Math.max(cockpitScopedEmployees.length, presentCount + lateCount);
   const attendanceRate = totalEmployees > 0 ? Math.min(100, Math.round((presentCount / totalEmployees) * 100)) : 100;
 
@@ -3268,28 +3274,50 @@ export default function MaquetteGerantPage() {
             {activeTab === 'cockpit' && (
               <div className="space-y-4 animate-fadeIn">
 
-                {/* Carte Suspicions de Fraude (Barème 3 Paliers 30j) si alertes */}
-                {fraudSummary.total_events > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowSecurityDrawer(true)}
-                    className="w-full text-left p-3 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 shadow-2xs cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
+                {/* Carte Suspicions de Fraude actives (non persistantes, acquittables) */}
+                {activeFraudCount > 0 && (
+                  <div className="w-full p-3 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 shadow-2xs">
+                    <button
+                      type="button"
+                      onClick={() => setShowSecurityDrawer(true)}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                    >
                       <span className="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
                         <ShieldCheck className="w-4 h-4" />
                       </span>
                       <div className="min-w-0">
                         <span className="text-[11px] font-black text-rose-900 block">
-                          Suspicions Anti-Fraude ({fraudSummary.total_events} sur 30j)
+                          {activeFraudCount} alerte(s) anti-fraude active(s)
                         </span>
                         <span className="text-[10px] text-rose-700 truncate block">
                           {fraudSummary.critical_count} critique(s) • {fraudSummary.moderate_count} modéré(s)
                         </span>
                       </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-rose-500 shrink-0" />
-                  </button>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!orgId) return;
+                        await fetch('/api/fraud/dismiss', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ org_id: orgId, dismiss_all: true }),
+                        });
+                        setFraudSummary(prev => ({
+                          ...prev,
+                          active_suspects: [],
+                          active_count: 0,
+                          critical_count: 0,
+                          moderate_count: 0,
+                          suspects: prev.suspects.map((s: any) => ({ ...s, is_acknowledged: true })),
+                        }));
+                        triggerToast('✓ Alertes anti-fraude marquées comme traitées.');
+                      }}
+                      className="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] shrink-0 cursor-pointer"
+                    >
+                      Fermer
+                    </button>
+                  </div>
                 )}
 
                 {/* Carte Hero Bleue Unie Sans Dégradé */}
@@ -6184,8 +6212,39 @@ export default function MaquetteGerantPage() {
                               onClick={() => handleUnbindEmployee(s.employee_id, s.employee_name)}
                               className="flex-1 py-1 px-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[10px] cursor-pointer transition"
                             >
-                              Dissocier téléphone
+                              Dissocier
                             </button>
+                            {!s.is_acknowledged && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!orgId) return;
+                                  await fetch('/api/fraud/dismiss', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ org_id: orgId, employee_id: s.employee_id }),
+                                  });
+                                  setFraudSummary(prev => {
+                                    const nextSuspects = prev.suspects.map((x: any) =>
+                                      x.employee_id === s.employee_id ? { ...x, is_acknowledged: true } : x
+                                    );
+                                    const nextActive = nextSuspects.filter((x: any) => !x.is_acknowledged);
+                                    return {
+                                      ...prev,
+                                      suspects: nextSuspects,
+                                      active_suspects: nextActive,
+                                      active_count: nextActive.length,
+                                      critical_count: nextActive.filter((x: any) => x.tier === 'CRITICAL').length,
+                                      moderate_count: nextActive.filter((x: any) => x.tier === 'MODERATE').length,
+                                    };
+                                  });
+                                  triggerToast(`Alerte de ${s.employee_name} fermée.`);
+                                }}
+                                className="py-1 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] cursor-pointer transition"
+                              >
+                                ✓ Traiter
+                              </button>
+                            )}
                           </div>
                         </div>
                       ))}
@@ -6250,7 +6309,14 @@ export default function MaquetteGerantPage() {
                     </div>
                   )}
 
-                  {/* Filtres par catégorie */}
+                  {/* Recherche & Filtres par catégorie */}
+                  <input
+                    type="search"
+                    value={auditSearchQuery}
+                    onChange={(e) => setAuditSearchQuery(e.target.value)}
+                    placeholder="Rechercher nom, événement, motif, hash..."
+                    className="w-full px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-purple-400"
+                  />
                   <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-xl text-[10px] font-bold">
                     {[
                       { id: 'ALL', label: 'Tous' },
@@ -6288,10 +6354,18 @@ export default function MaquetteGerantPage() {
                       ))}
                     </div>
                   ) : auditEntries.filter((ev) => {
-                      if (auditFilter === 'ALL') return true;
-                      if (auditFilter === 'AUTH') return ev.event_type?.startsWith('LOGIN_');
-                      if (auditFilter === 'SITES_SEC') return ev.event_type?.startsWith('SITE_') || ev.event_type?.startsWith('SECURITY_');
-                      return !ev.event_type?.startsWith('LOGIN_') && !ev.event_type?.startsWith('SITE_') && !ev.event_type?.startsWith('SECURITY_');
+                      if (auditFilter === 'AUTH' && !ev.event_type?.startsWith('LOGIN_')) return false;
+                      if (auditFilter === 'SITES_SEC' && !(ev.event_type?.startsWith('SITE_') || ev.event_type?.startsWith('SECURITY_'))) return false;
+                      if (auditFilter === 'OPS' && (ev.event_type?.startsWith('LOGIN_') || ev.event_type?.startsWith('SITE_') || ev.event_type?.startsWith('SECURITY_'))) return false;
+                      const q = auditSearchQuery.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        String(ev.actor_name || '').toLowerCase().includes(q) ||
+                        String(ev.event_type || '').toLowerCase().includes(q) ||
+                        String(ev.severity || '').toLowerCase().includes(q) ||
+                        String(ev.entry_hash || '').toLowerCase().includes(q) ||
+                        JSON.stringify(ev.details || {}).toLowerCase().includes(q)
+                      );
                     }).length === 0 ? (
                     <div className="p-6 text-center bg-slate-50 rounded-2xl border border-slate-100 text-xs text-slate-500 space-y-1">
                       <Radio className="w-6 h-6 text-purple-500 mx-auto" />
@@ -6303,10 +6377,18 @@ export default function MaquetteGerantPage() {
                   ) : (
                     auditEntries
                       .filter((ev) => {
-                        if (auditFilter === 'ALL') return true;
-                        if (auditFilter === 'AUTH') return ev.event_type?.startsWith('LOGIN_');
-                        if (auditFilter === 'SITES_SEC') return ev.event_type?.startsWith('SITE_') || ev.event_type?.startsWith('SECURITY_');
-                        return !ev.event_type?.startsWith('LOGIN_') && !ev.event_type?.startsWith('SITE_') && !ev.event_type?.startsWith('SECURITY_');
+                        if (auditFilter === 'AUTH' && !ev.event_type?.startsWith('LOGIN_')) return false;
+                        if (auditFilter === 'SITES_SEC' && !(ev.event_type?.startsWith('SITE_') || ev.event_type?.startsWith('SECURITY_'))) return false;
+                        if (auditFilter === 'OPS' && (ev.event_type?.startsWith('LOGIN_') || ev.event_type?.startsWith('SITE_') || ev.event_type?.startsWith('SECURITY_'))) return false;
+                        const q = auditSearchQuery.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          String(ev.actor_name || '').toLowerCase().includes(q) ||
+                          String(ev.event_type || '').toLowerCase().includes(q) ||
+                          String(ev.severity || '').toLowerCase().includes(q) ||
+                          String(ev.entry_hash || '').toLowerCase().includes(q) ||
+                          JSON.stringify(ev.details || {}).toLowerCase().includes(q)
+                        );
                       })
                       .map((ev) => {
                         const isCrit = ev.severity === 'CRITICAL';

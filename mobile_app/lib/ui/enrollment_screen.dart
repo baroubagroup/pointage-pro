@@ -12,6 +12,7 @@ import '../models/employee_session.dart';
 import '../services/offline_sync_service.dart';
 import '../services/push_notification_service.dart';
 import '../services/security_service.dart';
+import '../services/smart_reminder_service.dart';
 import 'main_navigation_screen.dart';
 import 'watillo_logo.dart';
 
@@ -561,7 +562,8 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
         actions: [
           ElevatedButton(
             onPressed: () {
-              PushNotificationService().syncOrganizationSubscription(session.orgId);
+              PushNotificationService().syncOrganizationSubscription(session.orgId, employeeId: session.id);
+              SmartReminderService().scheduleForSession(session);
               Navigator.pop(ctx);
               Navigator.pushReplacement(
                 context,

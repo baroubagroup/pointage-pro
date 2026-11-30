@@ -18,6 +18,7 @@ class SmartReminderService {
     channelDescription: 'Rappels anti-oubli pour l\'arrivée au poste',
     importance: Importance.high,
     priority: Priority.high,
+    visibility: NotificationVisibility.public,
   );
 
   static const _proverbChannel = AndroidNotificationDetails(
@@ -26,6 +27,7 @@ class SmartReminderService {
     channelDescription: 'Citations positives de début et fin de journée',
     importance: Importance.defaultImportance,
     priority: Priority.defaultPriority,
+    visibility: NotificationVisibility.public,
   );
 
   static const _eveningChannel = AndroidNotificationDetails(
@@ -34,6 +36,7 @@ class SmartReminderService {
     channelDescription: 'Rappels anti-oubli pour le pointage de départ',
     importance: Importance.high,
     priority: Priority.high,
+    visibility: NotificationVisibility.public,
   );
 
   static const List<String> _morningProverbs = [
@@ -57,10 +60,17 @@ class SmartReminderService {
       tz_data.initializeTimeZones();
       final offset = DateTime.now().timeZoneOffset;
       tz.Location? matched;
-      for (final loc in tz.timeZoneDatabase.locations.values) {
-        if (loc.currentTimeZone.offset == offset) {
-          matched = loc;
-          break;
+      if (offset.inMinutes == 0) {
+        try {
+          matched = tz.getLocation('Africa/Abidjan');
+        } catch (_) {}
+      }
+      if (matched == null) {
+        for (final loc in tz.timeZoneDatabase.locations.values) {
+          if (loc.currentTimeZone.offset == offset) {
+            matched = loc;
+            break;
+          }
         }
       }
       tz.setLocalLocation(matched ?? tz.UTC);
@@ -72,16 +82,45 @@ class SmartReminderService {
       final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
       await androidPlugin?.requestNotificationsPermission();
-      await androidPlugin?.createNotificationChannel(
-        const AndroidNotificationChannel(
+      await androidPlugin?.requestExactAlarmsPermission();
+
+      const channels = [
+        AndroidNotificationChannel(
           'pointagepro_urgent_alerts',
           'Annonces & Urgences Direction',
           description: 'Alertes push prioritaires de la direction et ordres de mission',
           importance: Importance.max,
           playSound: true,
           enableVibration: true,
+          enableLights: true,
         ),
-      );
+        AndroidNotificationChannel(
+          'watillo_reminders_morning',
+          'Rappels de Pointage Matin',
+          description: 'Rappels anti-oubli pour l\'arrivée au poste',
+          importance: Importance.high,
+          playSound: true,
+          enableVibration: true,
+        ),
+        AndroidNotificationChannel(
+          'watillo_motivation',
+          'Messages de Motivation',
+          description: 'Citations positives de début et fin de journée',
+          importance: Importance.defaultImportance,
+          playSound: true,
+        ),
+        AndroidNotificationChannel(
+          'watillo_reminders_evening',
+          'Rappels de Fin de Journée',
+          description: 'Rappels anti-oubli pour le pointage de départ',
+          importance: Importance.high,
+          playSound: true,
+          enableVibration: true,
+        ),
+      ];
+      for (final ch in channels) {
+        await androidPlugin?.createNotificationChannel(ch);
+      }
 
       _initialized = true;
     } catch (e) {
@@ -212,14 +251,25 @@ class SmartReminderService {
 
     try {
       final tzTime = tz.TZDateTime.from(scheduledLocal, tz.local);
-      await _plugin.zonedSchedule(
-        id: id,
-        scheduledDate: tzTime,
-        notificationDetails: details,
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        title: title,
-        body: body,
-      );
+      try {
+        await _plugin.zonedSchedule(
+          id: id,
+          scheduledDate: tzTime,
+          notificationDetails: details,
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+          title: title,
+          body: body,
+        );
+      } catch (_) {
+        await _plugin.zonedSchedule(
+          id: id,
+          scheduledDate: tzTime,
+          notificationDetails: details,
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          title: title,
+          body: body,
+        );
+      }
     } catch (e) {
       debugPrint('Erreur planification rappel #$id: $e');
     }

@@ -459,6 +459,7 @@ function ParametresContent() {
   const [auditChainIntact, setAuditChainIntact] = useState(true);
   const [auditStorageMode, setAuditStorageMode] = useState<'supabase_immutable' | 'local_ledger'>('local_ledger');
   const [auditFilter, setAuditFilter] = useState<'ALL' | 'AUTH' | 'SITES_SEC' | 'OPS'>('ALL');
+  const [auditSearchQuery, setAuditSearchQuery] = useState('');
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [exportingBackup, setExportingBackup] = useState(false);
@@ -2875,24 +2876,33 @@ function ParametresContent() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              {[
-                { id: 'ALL', label: `Tous (${auditEntries.length})` },
-                { id: 'AUTH', label: 'Connexions' },
-                { id: 'SITES_SEC', label: 'Sites & Sécurité' },
-                { id: 'OPS', label: 'RH & Collaborateurs' }
-              ].map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setAuditFilter(f.id as any)}
-                  className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer ${
-                    auditFilter === f.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                {[
+                  { id: 'ALL', label: `Tous (${auditEntries.length})` },
+                  { id: 'AUTH', label: 'Connexions' },
+                  { id: 'SITES_SEC', label: 'Sites & Sécurité' },
+                  { id: 'OPS', label: 'RH & Collaborateurs' }
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setAuditFilter(f.id as any)}
+                    className={`px-3 py-1.5 rounded-xl font-bold transition cursor-pointer ${
+                      auditFilter === f.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="search"
+                value={auditSearchQuery}
+                onChange={(e) => setAuditSearchQuery(e.target.value)}
+                placeholder="Rechercher nom, événement, motif, hash..."
+                className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-purple-400 min-w-[230px]"
+              />
             </div>
 
             {auditLoading ? (
@@ -2905,10 +2915,18 @@ function ParametresContent() {
               <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
                 {auditEntries
                   .filter((ev) => {
-                    if (auditFilter === 'ALL') return true;
-                    if (auditFilter === 'AUTH') return ev.event_type?.startsWith('LOGIN_');
-                    if (auditFilter === 'SITES_SEC') return ev.event_type?.startsWith('SITE_') || ev.event_type?.startsWith('SECURITY_') || ev.event_type?.startsWith('ORG_');
-                    return !ev.event_type?.startsWith('LOGIN_') && !ev.event_type?.startsWith('SITE_') && !ev.event_type?.startsWith('SECURITY_');
+                    if (auditFilter === 'AUTH' && !ev.event_type?.startsWith('LOGIN_')) return false;
+                    if (auditFilter === 'SITES_SEC' && !(ev.event_type?.startsWith('SITE_') || ev.event_type?.startsWith('SECURITY_') || ev.event_type?.startsWith('ORG_'))) return false;
+                    if (auditFilter === 'OPS' && (ev.event_type?.startsWith('LOGIN_') || ev.event_type?.startsWith('SITE_') || ev.event_type?.startsWith('SECURITY_'))) return false;
+                    const q = auditSearchQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      String(ev.actor_name || '').toLowerCase().includes(q) ||
+                      String(ev.event_type || '').toLowerCase().includes(q) ||
+                      String(ev.severity || '').toLowerCase().includes(q) ||
+                      String(ev.entry_hash || '').toLowerCase().includes(q) ||
+                      JSON.stringify(ev.details || {}).toLowerCase().includes(q)
+                    );
                   })
                   .map((ev) => (
                     <div key={ev.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">

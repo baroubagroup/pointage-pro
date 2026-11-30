@@ -32,7 +32,8 @@ import {
   Smartphone,
   Menu,
   X,
-  RefreshCw
+  RefreshCw,
+  Trophy
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 
@@ -40,8 +41,9 @@ const OP_ITEMS = [
   { href: '/dashboard', label: 'Supervision Cockpit', icon: PieChart },
   { href: '/pointages', label: 'Journal des Pointages', icon: ClipboardList },
   { href: '/employes', label: 'Personnel & Effectif', icon: Users },
+  { href: '/classement', label: 'Classement & Discipline', icon: Trophy },
   { href: '/releves', label: 'Relevés & Heures RH', icon: FileSpreadsheet },
-  { href: '/justifications', label: 'Justifications', icon: ClipboardCheck },
+  { href: '/justifications', label: 'Justifications & Congés', icon: ClipboardCheck },
   { href: '/maquette-gerant', label: 'Espace Gérant Mobile', icon: Smartphone },
   { href: '/maquette-employe', label: 'Espace Employé Web', icon: Smartphone },
 ];

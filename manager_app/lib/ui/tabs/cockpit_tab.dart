@@ -16,10 +16,13 @@ class CockpitTab extends StatefulWidget {
   final ValueChanged<String> onDateModeChanged;
   final void Function(DateTime start, DateTime end) onCustomRangeChanged;
   final VoidCallback onOpenSecurityFraudDrawer;
+  final Future<void> Function()? onDismissAllFraudAlerts;
   final VoidCallback onOpenRelevesDrawer;
   final VoidCallback onQuickAddEmployee;
   final VoidCallback onQuickAddSite;
   final VoidCallback onQuickBroadcast;
+  final int pendingJustifCount;
+  final VoidCallback? onOpenArbitrage;
 
   const CockpitTab({
     super.key,
@@ -35,10 +38,13 @@ class CockpitTab extends StatefulWidget {
     required this.onDateModeChanged,
     required this.onCustomRangeChanged,
     required this.onOpenSecurityFraudDrawer,
+    this.onDismissAllFraudAlerts,
     required this.onOpenRelevesDrawer,
     required this.onQuickAddEmployee,
     required this.onQuickAddSite,
     required this.onQuickBroadcast,
+    this.pendingJustifCount = 0,
+    this.onOpenArbitrage,
   });
 
   @override
@@ -65,11 +71,22 @@ class _CockpitTabState extends State<CockpitTab> {
     final lateLogs = scopedLogs.where((l) => l['status'] == 'LATE').toList();
     final alertLogs = scopedLogs.where((l) => alertStatuses.contains(l['status'])).toList();
 
+    final activeSuspects = (widget.fraudSummary['active_suspects'] as List<dynamic>?)
+            ?.whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList() ??
+        ((widget.fraudSummary['suspects'] as List<dynamic>?)
+                ?.whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .where((s) => s['is_acknowledged'] != true)
+                .toList() ??
+            <Map<String, dynamic>>[]);
+
     // Compter les collaborateurs distincts présents sur la période (À l'heure ou Retard inclus dans présents sur site)
     final presentEmpIds = scopedLogs.map((l) => l['employee_id']?.toString() ?? '').where((id) => id.isNotEmpty).toSet();
     final presentCount = onTimeLogs.isEmpty && lateLogs.isNotEmpty ? lateLogs.length : onTimeLogs.length;
     final lateCount = lateLogs.length;
-    final alertCount = alertLogs.length;
+    final alertCount = alertLogs.length + activeSuspects.length;
     final totalEmployees = math.max(scopedEmployees.length, presentEmpIds.length);
     final totalPresentEmployees = math.max(presentEmpIds.length, presentCount);
     final attendanceRate = totalEmployees > 0 ? math.min(100, ((totalPresentEmployees / totalEmployees) * 100).round()) : 100;
@@ -83,7 +100,7 @@ class _CockpitTabState extends State<CockpitTab> {
 
     final absentEmployees = scopedEmployees.where((e) => !presentEmpIds.contains(e['id']?.toString())).toList();
 
-    final totalFraud = (widget.fraudSummary['total_events'] as int?) ?? 0;
+    final totalFraud = (widget.fraudSummary['active_count'] as int?) ?? activeSuspects.length;
     final criticalFraud = (widget.fraudSummary['critical_count'] as int?) ?? 0;
     final moderateFraud = (widget.fraudSummary['moderate_count'] as int?) ?? 0;
 
@@ -91,6 +108,48 @@ class _CockpitTabState extends State<CockpitTab> {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
       physics: const BouncingScrollPhysics(),
       children: [
+        if (widget.pendingJustifCount > 0 && widget.onOpenArbitrage != null) ...[
+          InkWell(
+            onTap: widget.onOpenArbitrage,
+            borderRadius: BorderRadius.circular(18),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFF59E0B), width: 1.3),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF3C7),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.gavel_rounded, color: Color(0xFFD97706), size: 18),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '${widget.pendingJustifCount} justificatif(s) de retard en attente d\'arbitrage',
+                      style: const TextStyle(color: Color(0xFF92400E), fontSize: 12, fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                  const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('Arbitrer', style: TextStyle(color: Color(0xFFB45309), fontSize: 11, fontWeight: FontWeight.w900)),
+                      SizedBox(width: 2),
+                      Icon(Icons.chevron_right_rounded, color: Color(0xFFB45309), size: 18),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         if (totalFraud > 0) ...[
           InkWell(
             onTap: widget.onOpenSecurityFraudDrawer,
@@ -116,17 +175,28 @@ class _CockpitTabState extends State<CockpitTab> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Suspicions Anti-Fraude ($totalFraud sur 30j)',
+                          '$totalFraud alerte(s) anti-fraude active(s)',
                           style: const TextStyle(color: Color(0xFF881337), fontSize: 12, fontWeight: FontWeight.w900),
                         ),
                         Text(
-                          '$criticalFraud critique(s) • $moderateFraud modéré(s)',
+                          '$criticalFraud critique(s) • $moderateFraud modéré(s) — Appuyez pour traiter',
                           style: const TextStyle(color: Color(0xFFBE123C), fontSize: 10.5, fontWeight: FontWeight.w600),
                         ),
                       ],
                     ),
                   ),
-                  const Icon(Icons.chevron_right_rounded, color: Color(0xFFE11D48)),
+                  if (widget.onDismissAllFraudAlerts != null)
+                    TextButton(
+                      onPressed: () => widget.onDismissAllFraudAlerts!(),
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFF9F1239),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        minimumSize: const Size(0, 28),
+                      ),
+                      child: const Text('Fermer', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900)),
+                    )
+                  else
+                    const Icon(Icons.chevron_right_rounded, color: Color(0xFFE11D48)),
                 ],
               ),
             ),
@@ -255,11 +325,26 @@ class _CockpitTabState extends State<CockpitTab> {
               const SizedBox(height: 14),
               Row(
                 children: [
-                  Expanded(child: _heroStatTile('$presentCount', 'À l\'heure', Colors.white, const Color(0xFFA7F3D0))),
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () => setState(() => _statusFilter = 'VALIDATED'),
+                      child: _heroStatTile('$presentCount', 'À l\'heure', Colors.white, const Color(0xFFA7F3D0)),
+                    ),
+                  ),
                   const SizedBox(width: 8),
-                  Expanded(child: _heroStatTile('$lateCount', 'Retards', const Color(0xFFFDE68A), const Color(0xFFFEF3C7))),
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () => setState(() => _statusFilter = 'LATE'),
+                      child: _heroStatTile('$lateCount', 'Retards', const Color(0xFFFDE68A), const Color(0xFFFEF3C7)),
+                    ),
+                  ),
                   const SizedBox(width: 8),
-                  Expanded(child: _heroStatTile('$alertCount', 'Alertes', const Color(0xFFFECDD3), const Color(0xFFFFE4E6))),
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () => setState(() => _statusFilter = 'ALERT'),
+                      child: _heroStatTile('$alertCount', 'Alertes', const Color(0xFFFECDD3), const Color(0xFFFFE4E6)),
+                    ),
+                  ),
                 ],
               ),
             ],
@@ -379,7 +464,58 @@ class _CockpitTabState extends State<CockpitTab> {
 
         const SizedBox(height: 12),
 
-        if (_statusFilter == 'ABSENT') ...[
+        if (_statusFilter == 'ALERT') ...[
+          if (activeSuspects.isEmpty && filteredLogs.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), border: Border.all(color: const Color(0xFFE2E8F0))),
+              child: const Column(
+                children: [
+                  Icon(Icons.verified_user_rounded, color: Color(0xFF059669), size: 34),
+                  SizedBox(height: 8),
+                  Text('Aucune alerte active', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                ],
+              ),
+            )
+          else ...[
+            ...activeSuspects.map((s) => InkWell(
+                  onTap: widget.onOpenSecurityFraudDrawer,
+                  borderRadius: BorderRadius.circular(18),
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF1F2),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: const Color(0xFFFECDD3)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.gpp_maybe_rounded, color: Color(0xFFE11D48), size: 22),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${s['employee_name'] ?? 'Agent'} • ${s['tier'] == 'CRITICAL' ? 'CRITIQUE' : 'ALERTE'}',
+                                style: const TextStyle(color: Color(0xFF881337), fontWeight: FontWeight.w900, fontSize: 12.5),
+                              ),
+                              Text(
+                                '${s['occurrences']} incident(s) • ${s['total_score']} pts — ${s['last_reason']}',
+                                style: const TextStyle(color: Color(0xFFBE123C), fontSize: 11, fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right_rounded, color: Color(0xFFE11D48)),
+                      ],
+                    ),
+                  ),
+                )),
+            ...filteredLogs.map((log) => _buildPunchCard(context, log)),
+          ],
+        ] else if (_statusFilter == 'ABSENT') ...[
           if (absentEmployees.isEmpty)
             Container(
               padding: const EdgeInsets.all(24),

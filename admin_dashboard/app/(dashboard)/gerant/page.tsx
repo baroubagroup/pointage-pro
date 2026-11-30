@@ -171,18 +171,25 @@ export default function GerantMobileAppPage() {
 
         if (logs) setDbPunches(logs);
 
-        // 6. Alertes Anti-Fraude (30 derniers jours)
-        const sinceIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-        const { data: fraudLogs } = await supabase
-          .from('pointage_audit_logs')
-          .select('id, severity, actor_name, details, created_at')
-          .eq('org_id', currentOrg.id)
-          .eq('event_type', 'FRAUD_SUSPICION')
-          .gte('created_at', sinceIso)
-          .order('created_at', { ascending: false })
-          .limit(50);
-
-        if (fraudLogs) setDbFraudEvents(fraudLogs);
+        // 6. Alertes Anti-Fraude actives (acquittables via /api/fraud/summary)
+        try {
+          const fRes = await fetch(`/api/fraud/summary?org_id=${encodeURIComponent(currentOrg.id)}`);
+          const fData = await fRes.json().catch(() => null);
+          if (fData?.success) {
+            setDbFraudEvents(Array.isArray(fData.active_suspects) ? fData.active_suspects : []);
+          } else {
+            const sinceIso = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+            const { data: fraudLogs } = await supabase
+              .from('pointage_audit_logs')
+              .select('id, severity, actor_name, details, created_at')
+              .eq('org_id', currentOrg.id)
+              .eq('event_type', 'FRAUD_SUSPICION')
+              .gte('created_at', sinceIso)
+              .order('created_at', { ascending: false })
+              .limit(50);
+            if (fraudLogs) setDbFraudEvents(fraudLogs);
+          }
+        } catch {}
       }
     } catch (err) {
       console.warn("Erreur chargement données gérant:", err);
@@ -194,6 +201,30 @@ export default function GerantMobileAppPage() {
   useEffect(() => {
     loadDatabaseData();
   }, []);
+
+  // Synchronisation Temps Réel Supabase (type WhatsApp : zéro actualisation manuelle)
+  useEffect(() => {
+    if (!orgId) return;
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`gerant-live-${orgId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'pointage_logs', filter: `org_id=eq.${orgId}` }, () => {
+        loadDatabaseData(orgId);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'pointage_audit_logs', filter: `org_id=eq.${orgId}` }, () => {
+        loadDatabaseData(orgId);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'pointage_justifications', filter: `org_id=eq.${orgId}` }, () => {
+        loadDatabaseData(orgId);
+      })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'pointage_organizations', filter: `id=eq.${orgId}` }, () => {
+        loadDatabaseData(orgId);
+      })
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [orgId]);
 
   const handleSwitchOrg = (org: any) => {
     setOrgId(org.id);
@@ -430,32 +461,66 @@ export default function GerantMobileAppPage() {
               </div>
             </div>
 
-            {/* Alertes Anti-Fraude temps réel */}
+            {/* Alertes Anti-Fraude temps réel (acquittables) */}
             {dbFraudEvents.length > 0 && (
               <div className="bg-rose-950/60 border border-rose-500/40 rounded-2xl p-3.5 space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-rose-300 text-xs font-extrabold">
                     <ShieldAlert className="w-4 h-4 text-rose-400" />
-                    <span>Alertes Anti-Fraude GPS ({dbFraudEvents.length} sur 30j)</span>
+                    <span>Alertes Anti-Fraude actives ({dbFraudEvents.length})</span>
                   </div>
-                  <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-600 text-white">
-                    CRITIQUE
-                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!orgId) return;
+                      await fetch('/api/fraud/dismiss', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ org_id: orgId, dismiss_all: true }),
+                      });
+                      setDbFraudEvents([]);
+                      showToast('✓ Alertes anti-fraude marquées comme traitées.');
+                    }}
+                    className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
+                  >
+                    ✓ Tout fermer
+                  </button>
                 </div>
-                <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                  {dbFraudEvents.slice(0, 5).map((ev: any) => {
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {dbFraudEvents.slice(0, 6).map((ev: any) => {
                     const det = ev?.details || {};
-                    const empName = det.employee_name || ev.actor_name || 'Collaborateur';
-                    const reason = det.reason_label || det.reason_code || 'Tentative de fraude GPS';
+                    const empId = ev.employee_id || det.employee_id || '';
+                    const empName = ev.employee_name || det.employee_name || ev.actor_name || 'Collaborateur';
+                    const reason = ev.last_reason || det.reason_label || det.reason_code || 'Tentative de fraude GPS';
+                    const score = ev.total_score || det.score_delta || 60;
                     return (
-                      <div key={ev.id} className="bg-slate-950/70 border border-rose-500/20 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]">
+                      <div key={ev.id || empId} className="bg-slate-950/70 border border-rose-500/20 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]">
                         <div className="min-w-0">
                           <div className="font-bold text-white truncate">{empName}</div>
                           <div className="text-[10px] text-rose-200 truncate">{reason}</div>
                         </div>
-                        <span className="text-[9px] font-mono text-slate-400 shrink-0">
-                          +{det.score_delta || 60} pts
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[9px] font-mono text-slate-400">
+                            {score} pts
+                          </span>
+                          {empId && orgId && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await fetch('/api/fraud/dismiss', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify({ org_id: orgId, employee_id: empId }),
+                                });
+                                setDbFraudEvents(prev => prev.filter((x: any) => (x.employee_id || x.id) !== (ev.employee_id || ev.id)));
+                                showToast(`Alerte de ${empName} classée.`);
+                              }}
+                              className="px-2 py-0.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold cursor-pointer"
+                            >
+                              Fermer
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
