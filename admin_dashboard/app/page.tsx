@@ -67,6 +67,9 @@ export default function LandingPage() {
   const badgeuseTotalYear1 = badgeusePurchaseCost + badgeuseMaintenanceAnnual;
   const annualSavings = badgeuseTotalYear1 - pointageProAnnual;
 
+  const formatFcfa = (amount: number) =>
+    amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+
   return (
     <div className="min-h-screen bg-[#070A12] text-slate-100 font-sans antialiased selection:bg-amber-500 selection:text-black">
       
@@ -1178,7 +1181,7 @@ export default function LandingPage() {
               <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800">
                 <span className="text-xs font-medium text-slate-400">Abonnement Watillo</span>
                 <p className="text-2xl font-black text-white mt-1">
-                  {pointageProMonthly.toLocaleString()} FCFA
+                  {formatFcfa(pointageProMonthly)} FCFA
                 </p>
                 <span className="text-[10px] text-amber-400 font-semibold">
                   {employeeCount > 15 ? 'Plafond Garanti Absolu !' : 'Facturé mensuellement'}
@@ -1188,7 +1191,7 @@ export default function LandingPage() {
               <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800">
                 <span className="text-xs font-medium text-slate-400">Badgeuse Traditionnelle</span>
                 <p className="text-2xl font-black text-rose-400 line-through mt-1">
-                  {badgeuseTotalYear1.toLocaleString()} FCFA
+                  {formatFcfa(badgeuseTotalYear1)} FCFA
                 </p>
                 <span className="text-[10px] text-slate-500">Achat matériel + maintenance</span>
               </div>
@@ -1196,7 +1199,7 @@ export default function LandingPage() {
               <div className="p-4 rounded-2xl bg-emerald-950/40 border border-emerald-500/40">
                 <span className="text-xs font-bold text-emerald-400">Économie Nette (An 1)</span>
                 <p className="text-2xl font-black text-emerald-300 mt-1">
-                  +{annualSavings.toLocaleString()} FCFA
+                  +{formatFcfa(annualSavings)} FCFA
                 </p>
                 <span className="text-[10px] text-emerald-400 font-semibold">Budget direct préservé</span>
               </div>
