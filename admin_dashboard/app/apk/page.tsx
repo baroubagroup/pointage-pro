@@ -142,19 +142,19 @@ function ApkDownloadContent() {
               <ul className="space-y-2 text-xs text-slate-600">
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Pointage satellite WGS84 & Wi-Fi BSSID (mode hors-ligne inclus)</span>
+                  <span>Pointage satellite WGS84, Wi-Fi BSSID &amp; exception réouverture 1×/jour</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Reconnaissance faciale ML Kit hors-ligne & biométrie native</span>
+                  <span>Face ID MLK_GEO_V2 (≥ 90 %) anti-doublon &amp; dépannage collègue 1:N</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Adaptation automatique horaires, pauses, Jours Spéciaux & Missions</span>
+                  <span>Carte de Ponctualité VIP (Black / Platinum / Émeraude) &amp; classement live</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Notifications Push urgentes FCM & justificatifs en 1 clic</span>
+                  <span>Notifications Push réveil d&apos;écran éteint, rappels &amp; justificatifs 1 clic</span>
                 </li>
               </ul>
             </div>
@@ -203,19 +203,19 @@ function ApkDownloadContent() {
               <ul className="space-y-2 text-xs text-slate-300">
                 <li className="flex items-center gap-2">
                   <Briefcase className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>Cockpit temps réel : présents, retards, alertes & carte satellite</span>
+                  <span>Cockpit temps réel WebSocket : présents, retards &amp; raccourci arbitrage</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <Briefcase className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>Sites & Missions Terrain ponctuelles (extraction liens Google Maps)</span>
+                  <span>Console Classement (verrouillage, Pauses/Départ) &amp; Onglet Sécurité SHA-256</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <Briefcase className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>Import Excel (.xlsx/.csv) universel avec mappage intelligent</span>
+                  <span>Sites, Missions Terrain (Google Maps), Congés validés &amp; Import Excel</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <Briefcase className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>Alertes Push FCM segmentées, arbitrage retards & exports RH Excel/PDF</span>
+                  <span>Alertes Push FCM écran éteint segmentées &amp; exports RH Excel/PDF</span>
                 </li>
               </ul>
             </div>

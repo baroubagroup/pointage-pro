@@ -35,7 +35,8 @@ import {
   Briefcase,
   Download,
   Globe,
-  Bell
+  Bell,
+  Trophy
 } from 'lucide-react';
 
 export default function LandingPage() {
@@ -43,7 +44,7 @@ export default function LandingPage() {
   const [employeeCount, setEmployeeCount] = useState(12);
 
   // Onglet démo produit interactif
-  const [activeDemoTab, setActiveDemoTab] = useState<'mobile' | 'cockpit' | 'justif' | 'export'>('mobile');
+  const [activeDemoTab, setActiveDemoTab] = useState<'mobile' | 'classement' | 'cockpit' | 'justif' | 'export'>('mobile');
 
   // FAQ Accordion
   const [openFaq, setOpenFaq] = useState<number | null>(0);
@@ -75,7 +76,7 @@ export default function LandingPage() {
           <span className="inline-block px-2 py-0.5 rounded-full bg-slate-950 text-amber-300 text-[10px] font-black uppercase tracking-wider">
             Nouveau
           </span>
-          <span>Watillo Enterprise 2026.11 • 2 Apps Android Natives (.APK) + Portail Web Cloud • Essai 14 jours offert</span>
+          <span>Watillo Enterprise • v1.2.4 / v1.2.2 • Face ID MLK_GEO_V2, Classement VIP &amp; Alertes Écran Éteint • Essai 14 jours offert</span>
           <Link href="/register" className="underline font-black hover:text-black ml-1 inline-flex items-center gap-1">
             Créer mon compte entreprise &rarr;
           </Link>
@@ -158,7 +159,7 @@ export default function LandingPage() {
           {/* Badge Haute Fiabilité */}
           <div className="inline-flex items-center gap-2.5 px-4 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-bold backdrop-blur-md animate-fadeIn shadow-sm shadow-amber-500/10">
             <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-            <span>Écosystème 100% Natif • 2 Apps Android (.APK) + Portail Web Cloud • Précision 1 Mètre</span>
+            <span>Face ID MLK_GEO_V2 • Classement Ponctualité VIP • Push Écran Éteint • Précision 1 Mètre</span>
           </div>
 
           {/* Titre Accroche Massue */}
@@ -173,7 +174,8 @@ export default function LandingPage() {
           <p className="text-base sm:text-xl text-slate-300 max-w-3xl mx-auto leading-relaxed font-normal">
             La solution de pointage mobile infalsifiable dotée de{' '}
             <strong className="text-white font-semibold">deux applications Android natives (Watillo &amp; Watillo Gérant)</strong>{' '}
-            synchronisées en temps réel avec le portail web. Géofencing WGS84, missions terrain ponctuelles, reconnaissance faciale hors-ligne, Wi-Fi BSSID et push ciblés.
+            synchronisées en temps réel WebSocket. Géofencing WGS84, Wi-Fi BSSID, reconnaissance faciale{' '}
+            <strong className="text-amber-300 font-semibold">MLK_GEO_V2 anti-doublon</strong>, dépannage collègue 1:N, classement gamifié sur 100 trophées et notifications réveil d&apos;écran.
           </p>
 
           {/* Boutons d'Action Principaux + Liens directs des 2 APK */}
@@ -361,19 +363,19 @@ export default function LandingPage() {
                 <ul className="space-y-2.5 text-xs text-slate-300 pt-2 border-t border-slate-800">
                   <li className="flex items-start gap-2.5">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>Pointage satellite WGS84, multi-Wi-Fi BSSID sous dalle et mode hors-ligne crypté.</span>
+                    <span>Pointage satellite WGS84, multi-Wi-Fi BSSID sous dalle, mode hors-ligne et exception réouverture 1×/jour.</span>
                   </li>
                   <li className="flex items-start gap-2.5">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>Interface dynamique adaptée automatiquement aux horaires avec ou sans pause, Jours Spéciaux et Missions Terrain.</span>
+                    <span><strong>Face ID MLK_GEO_V2 (≥ 90 %)</strong> avec blocage doublon inter-comptes &amp; dépannage collègue auto-identifié (1:N).</span>
                   </li>
                   <li className="flex items-start gap-2.5">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>Reconnaissance faciale ML Kit hors-ligne &amp; dépannage collègue sécurisé sans stockage photo.</span>
+                    <span><strong>Carte de Ponctualité VIP</strong> (Black, Platinum, Émeraude), trophées sur 100, barème détaillé &amp; classement live.</span>
                   </li>
                   <li className="flex items-start gap-2.5">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>Alertes Push urgentes haute priorité &amp; envoi de justificatifs en 1 clic.</span>
+                    <span>Alertes Push urgentes réveillant l&apos;écran éteint, rappels anti-oubli, citations &amp; justificatifs en 1 clic.</span>
                   </li>
                 </ul>
               </div>
@@ -418,19 +420,19 @@ export default function LandingPage() {
                 <ul className="space-y-2.5 text-xs text-slate-200 pt-2 border-t border-blue-500/20">
                   <li className="flex items-start gap-2.5">
                     <Check className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <span>Cockpit temps réel : taux de présence, présents, retards, alertes anti-fraude et journal horodaté.</span>
+                    <span>Cockpit temps réel WebSocket : taux de présence, retards, raccourci arbitrage &amp; journal horodaté.</span>
                   </li>
                   <li className="flex items-start gap-2.5">
                     <Check className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <span>Création de Sites &amp; Missions Terrain sur carte satellite avec résolution native des liens Google Maps.</span>
+                    <span><strong>Console Classement &amp; Critères Dynamiques</strong> : verrouillage cadenas, activation Pauses / Départ soir, filtres Site &amp; Grade.</span>
                   </li>
                   <li className="flex items-start gap-2.5">
                     <Check className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <span>Import Excel (.xlsx/.csv) universel avec détection &amp; mappage intelligent + Kit Enrôlement QR A4.</span>
+                    <span><strong>Onglet Sécurité Anti-Fraude</strong> avec alertes acquittables, blocage biométrique doublons &amp; audit SHA-256 recherchable.</span>
                   </li>
                   <li className="flex items-start gap-2.5">
                     <Check className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <span>Notifications Push segmentées (toute l&apos;équipe, par site ou à la carte) &amp; exports paie Excel/PDF.</span>
+                    <span>Sites/Missions Google Maps, planning Congés &amp; Permissions, Push écran éteint &amp; exports paie Excel/PDF.</span>
                   </li>
                 </ul>
               </div>
@@ -621,7 +623,7 @@ export default function LandingPage() {
                   </li>
                   <li className="flex items-start gap-3">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span><strong>Fraude impossible :</strong> Liaison biométrique (Touch ID / Face ID) + verrouillage au matériel du téléphone.</span>
+                    <span><strong>Fraude impossible :</strong> Face ID géométrique MLK_GEO_V2 anti-doublon + bouclier 6 couches + verrouillage au téléphone.</span>
                   </li>
                 </ul>
               </div>
@@ -752,43 +754,51 @@ export default function LandingPage() {
               Une interface intuitive pensée pour l'Afrique de l'Ouest
             </h2>
             <p className="text-sm text-slate-400 max-w-2xl mx-auto">
-              Découvrez les 4 modules clés qui font de Watillo le standard de gestion du temps le plus abouti.
+              Découvrez les 5 modules clés qui font de Watillo le standard de gestion du temps et d&apos;engagement d&apos;équipe le plus abouti.
             </p>
           </div>
 
           {/* Onglets de Navigation Démo */}
-          <div className="flex flex-wrap items-center justify-center gap-2 p-1.5 rounded-2xl bg-slate-900 border border-slate-800 max-w-2xl mx-auto text-xs font-bold">
+          <div className="flex flex-wrap items-center justify-center gap-2 p-1.5 rounded-2xl bg-slate-900 border border-slate-800 max-w-4xl mx-auto text-xs font-bold">
             <button
               onClick={() => setActiveDemoTab('mobile')}
-              className={`px-4 py-2.5 rounded-xl transition ${
+              className={`px-3.5 py-2.5 rounded-xl transition cursor-pointer ${
                 activeDemoTab === 'mobile' ? 'bg-amber-500 text-slate-950 shadow-md' : 'text-slate-300 hover:text-white'
               }`}
             >
-              1. App Mobile Employé
+              1. App Employé
+            </button>
+            <button
+              onClick={() => setActiveDemoTab('classement')}
+              className={`px-3.5 py-2.5 rounded-xl transition cursor-pointer ${
+                activeDemoTab === 'classement' ? 'bg-amber-500 text-slate-950 shadow-md' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              2. Classement &amp; Cartes VIP
             </button>
             <button
               onClick={() => setActiveDemoTab('cockpit')}
-              className={`px-4 py-2.5 rounded-xl transition ${
+              className={`px-3.5 py-2.5 rounded-xl transition cursor-pointer ${
                 activeDemoTab === 'cockpit' ? 'bg-amber-500 text-slate-950 shadow-md' : 'text-slate-300 hover:text-white'
               }`}
             >
-              2. Cockpit Live Gérant
+              3. Cockpit &amp; Sécurité
             </button>
             <button
               onClick={() => setActiveDemoTab('justif')}
-              className={`px-4 py-2.5 rounded-xl transition ${
+              className={`px-3.5 py-2.5 rounded-xl transition cursor-pointer ${
                 activeDemoTab === 'justif' ? 'bg-amber-500 text-slate-950 shadow-md' : 'text-slate-300 hover:text-white'
               }`}
             >
-              3. Justifications Retards
+              4. Retards &amp; Congés
             </button>
             <button
               onClick={() => setActiveDemoTab('export')}
-              className={`px-4 py-2.5 rounded-xl transition ${
+              className={`px-3.5 py-2.5 rounded-xl transition cursor-pointer ${
                 activeDemoTab === 'export' ? 'bg-amber-500 text-slate-950 shadow-md' : 'text-slate-300 hover:text-white'
               }`}
             >
-              4. Exports Paie Excel
+              5. Exports Paie
             </button>
           </div>
 
@@ -804,39 +814,97 @@ export default function LandingPage() {
                   </div>
                   <h3 className="text-2xl font-black text-white">Pointage validé en 0.8 seconde</h3>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    L'employé ouvre l'application, appuie sur « Pointer mon Arrivée ». Le smartphone vérifie en une fraction de seconde la position satellite WGS84, l'empreinte digitale native et l'absence de faux GPS.
+                    L&apos;employé appuie sur le bouton pulsé « Pointer mon Arrivée ». Le smartphone vérifie instantanément la position satellite WGS84, le visage MLK_GEO_V2 hors-ligne (≥ 90 %) et le bouclier anti-Mock GPS 6 couches.
                   </p>
                   <ul className="space-y-2 text-xs text-slate-400">
                     <li className="flex items-center gap-2">
                       <Check className="w-4 h-4 text-emerald-400" />
-                      <span>Retour haptique et confirmation sonore</span>
+                      <span>Carillon cristallin de confirmation, retours haptiques &amp; exception réouverture 1×/jour</span>
                     </li>
                     <li className="flex items-center gap-2">
                       <Check className="w-4 h-4 text-emerald-400" />
-                      <span>Historique personnel des pointages du mois</span>
+                      <span>Dépannage collègue auto-identifié (1:N) sur le téléphone du collègue</span>
                     </li>
                     <li className="flex items-center gap-2">
                       <Check className="w-4 h-4 text-emerald-400" />
-                      <span>Possibilité de soumettre un justificatif en cas de retard</span>
+                      <span>Rappels matin/soir &amp; notifications urgentes même écran éteint</span>
                     </li>
                   </ul>
                 </div>
 
                 <div className="bg-black rounded-3xl p-6 border border-slate-800 text-center space-y-5 max-w-sm mx-auto w-full shadow-inner">
                   <div className="flex items-center justify-between text-[11px] text-slate-400 pb-2 border-b border-slate-900">
-                    <span>12:28 • 4G LTE</span>
+                    <span>07:52 • 4G LTE</span>
                     <span>Watillo v1.2.4</span>
                   </div>
                   <div className="w-20 h-20 rounded-full bg-gradient-to-tr from-amber-500 to-amber-300 mx-auto flex items-center justify-center text-slate-950 font-black shadow-lg shadow-amber-500/30">
                     <Fingerprint className="w-10 h-10" />
                   </div>
                   <div className="space-y-1">
-                    <p className="text-sm font-extrabold text-white">Pointage Arrivée Confirmé</p>
-                    <p className="text-xs text-emerald-400 font-mono">11.24709° N, -4.29191° W</p>
+                    <p className="text-sm font-extrabold text-white">Pointage Arrivée Confirmé ♪</p>
+                    <p className="text-xs text-emerald-400 font-mono">12.37142° N, -1.51966° W • MLK_GEO_V2 97%</p>
                     <p className="text-[11px] text-slate-400">Précision : 1.4m • Livebox_Siege validée</p>
                   </div>
                   <div className="p-2.5 rounded-xl bg-slate-900/90 text-[11px] text-slate-300 font-medium">
-                    Statut : <span className="text-emerald-400 font-bold">À l'heure (07:28:12 UTC)</span>
+                    Statut : <span className="text-emerald-400 font-bold">À l&apos;heure exacte • 100 % du score</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeDemoTab === 'classement' && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-center animate-fadeIn">
+                <div className="space-y-4">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/15 text-amber-300 text-xs font-bold border border-amber-500/30">
+                    <Trophy className="w-3.5 h-3.5" />
+                    <span>Motivation Gamifiée &amp; Intégrité RH</span>
+                  </div>
+                  <h3 className="text-2xl font-black text-white">Cartes de Ponctualité VIP &amp; Contrôle Gérant</h3>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    Transformez la ponctualité en fierté d&apos;équipe. Chacun consulte sa Carte de Ponctualité sur 100 trophées (avec barème ⓘ transparent et flèches d&apos;évolution ▲ +X / ▼ -X) tandis que le Gérant pilote les critères en direct.
+                  </p>
+                  <ul className="space-y-2 text-xs text-slate-400">
+                    <li className="flex items-center gap-2">
+                      <Check className="w-4 h-4 text-emerald-400" />
+                      <span>Différenciation arrivée avant l&apos;heure (100 %) vs tolérance (80 %) + malus sans plafond</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="w-4 h-4 text-emerald-400" />
+                      <span>Critères dynamiques activables par le Gérant : Pauses, Départ soir &amp; verrouillage 🔒</span>
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <Check className="w-4 h-4 text-emerald-400" />
+                      <span>Les congés &amp; missions validés ne pénalisent jamais les collaborateurs</span>
+                    </li>
+                  </ul>
+                </div>
+
+                <div className="space-y-3 max-w-sm mx-auto w-full">
+                  <div className="rounded-3xl p-5 border-2 border-amber-400/80 shadow-2xl space-y-3 bg-gradient-to-br from-[#070A12] via-[#151C2C] to-[#282012]">
+                    <div className="flex items-center justify-between">
+                      <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/50 text-amber-300 text-[10px] font-black tracking-wider">
+                        BLACK EDITION VIP
+                      </span>
+                      <span className="px-2.5 py-1 rounded-xl bg-white/10 border border-amber-400/50 text-white text-xs font-black">
+                        🏆 100 / 100
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-[9px] uppercase tracking-widest text-slate-400 font-bold">Carte de Ponctualité</p>
+                        <p className="text-base font-black text-white">Aminata Koné</p>
+                        <p className="text-[11px] text-amber-300 font-semibold">+12m avance moy. • 👑 Irréprochable</p>
+                      </div>
+                      <span className="px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-[11px] font-black">
+                        #1 ▲ +2
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl p-3 bg-slate-950 border border-slate-800 grid grid-cols-3 gap-2 text-center text-[10px] font-extrabold">
+                    <div className="p-2 rounded-xl bg-sky-500/10 text-sky-300 border border-sky-500/20">⚡ Exemplaire ≥ 90%</div>
+                    <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">✅ Régulier ≥ 75%</div>
+                    <div className="p-2 rounded-xl bg-rose-500/10 text-rose-300 border border-rose-500/20">🚨 Hors cadence</div>
                   </div>
                 </div>
               </div>
@@ -849,18 +917,18 @@ export default function LandingPage() {
                     <MapPin className="w-3.5 h-3.5" />
                     <span>Vue Directeur & RH</span>
                   </div>
-                  <h3 className="text-2xl font-black text-white">Carte Satellite & Présences Temps Réel</h3>
+                  <h3 className="text-2xl font-black text-white">Cockpit WebSocket &amp; Bouclier Sécurité</h3>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Visualisez d'un coup d'œil qui est présent, qui est en retard, et qui n'est pas encore arrivé. Les anomalies de localisation sont surlignées en rouge instantanément.
+                    Visualisez d&apos;un coup d&apos;œil présents, retards et tentatives Fake GPS ou doublons biométriques. Acquittez les alertes en 1 clic dans l&apos;onglet Sécurité et recherchez dans le registre SHA-256 immuable.
                   </p>
                   <ul className="space-y-2 text-xs text-slate-400">
                     <li className="flex items-center gap-2">
                       <Check className="w-4 h-4 text-emerald-400" />
-                      <span>Flux des arrivées mis à jour en temps réel via Supabase Live</span>
+                      <span>Flux temps réel WebSocket &amp; raccourci Arbitrage 1-clic</span>
                     </li>
                     <li className="flex items-center gap-2">
                       <Check className="w-4 h-4 text-emerald-400" />
-                      <span>Filtres par site, département ou date</span>
+                      <span>Filtres multi-sites, dates personnalisées &amp; audit SHA-256 recherchable</span>
                     </li>
                   </ul>
                 </div>
@@ -902,18 +970,18 @@ export default function LandingPage() {
                     <Clock className="w-3.5 h-3.5" />
                     <span>Workflow RH Numérisé</span>
                   </div>
-                  <h3 className="text-2xl font-black text-white">Gestion des Justifications de Retard</h3>
+                  <h3 className="text-2xl font-black text-white">Arbitrage Retards &amp; Planning des Congés</h3>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Fini les papiers perdus et les disputes. Lorsqu'un salarié arrive en retard, il peut soumettre son motif et sa pièce justificative depuis son mobile. Le gérant valide ou refuse en 1 clic.
+                    Workflow 100 % textuel et confidentiel sans stockage photo. L&apos;employé explique son retard depuis son mobile ; le gérant approuve tout en gardant la traçabilité RH des minutes réelles, et planifie les congés/permissions pour préserver son classement.
                   </p>
                   <ul className="space-y-2 text-xs text-slate-400">
                     <li className="flex items-center gap-2">
                       <Check className="w-4 h-4 text-emerald-400" />
-                      <span>Régularisation automatique des retenues de salaire</span>
+                      <span>Exclusion automatique des congés &amp; permissions approuvés du classement</span>
                     </li>
                     <li className="flex items-center gap-2">
                       <Check className="w-4 h-4 text-emerald-400" />
-                      <span>Archive légale conforme aux inspections du travail</span>
+                      <span>Archive légale &amp; notifications Push réveil d&apos;écran en temps réel</span>
                     </li>
                   </ul>
                 </div>
@@ -1038,9 +1106,9 @@ export default function LandingPage() {
               <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
                 <Shield className="w-6 h-6" />
               </div>
-              <h3 className="font-bold text-white text-base">Anti-Mock GPS & Device Binding</h3>
+              <h3 className="font-bold text-white text-base">Face ID MLK_GEO_V2 &amp; Anti-Mock</h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Blocage strict des applications de faux GPS et liaison irrévocable au matériel du smartphone de l'employé. Impossible de pointer depuis le téléphone d'un collègue.
+                Bouclier anti-Fake GPS 6 couches, signature faciale géométrique stricte (≥ 90 %), blocage doublon inter-comptes, alertes acquittables et liaison au téléphone.
               </p>
             </div>
 
@@ -1049,9 +1117,9 @@ export default function LandingPage() {
               <div className="w-12 h-12 rounded-2xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400">
                 <RefreshCw className="w-6 h-6" />
               </div>
-              <h3 className="font-bold text-white text-base">Résilience 100% Hors-Ligne</h3>
+              <h3 className="font-bold text-white text-base">Temps Réel, Push Écran Éteint &amp; Offline</h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Coupure réseau ou zone blanche ? Les pointages sont horodatés par satellite atomique et synchronisés automatiquement dès le retour de la connexion Internet.
+                Synchronisation WebSocket instantanée, alertes FCM capables de réveiller l&apos;écran verrouillé et résilience totale hors connexion avec cache satellite.
               </p>
             </div>
 
@@ -1314,11 +1382,11 @@ export default function LandingPage() {
                   </li>
                   <li className="flex items-center gap-2.5">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Cockpit de supervision temps réel</span>
+                    <span>Cockpit temps réel WebSocket &amp; Onglet Sécurité SHA-256</span>
                   </li>
                   <li className="flex items-center gap-2.5">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Gestion des justifications de retards</span>
+                    <span>Classement VIP gamifié, arbitrage retards &amp; congés</span>
                   </li>
                 </ul>
               </div>
@@ -1359,11 +1427,11 @@ export default function LandingPage() {
                   </li>
                   <li className="flex items-center gap-2.5">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Support dédié WhatsApp & Téléphone</span>
+                    <span>Classement VIP multisite, Face ID MLK_GEO_V2 &amp; audit SHA-256</span>
                   </li>
                   <li className="flex items-center gap-2.5">
                     <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Assistance à l'onboarding sur site</span>
+                    <span>Support dédié WhatsApp &amp; Téléphone + Assistance onboarding</span>
                   </li>
                 </ul>
               </div>
@@ -1454,7 +1522,7 @@ export default function LandingPage() {
               </button>
               {openFaq === 2 && (
                 <div className="px-5 pb-5 text-xs text-slate-400 leading-relaxed border-t border-slate-800/80 pt-3">
-                  <strong>C'est matériellement impossible.</strong> L'application est verrouillée au téléphone personnel de l'employé (Device Binding unique). De plus, chaque pointage requiert la biométrie native du smartphone (empreinte digitale ou Face ID).
+                  <strong>C&apos;est matériellement impossible.</strong> L&apos;application est verrouillée au smartphone personnel (Device Binding) et protégée par Face ID géométrique <strong>MLK_GEO_V2 (≥ 90 %)</strong> avec blocage automatique des visages en doublon entre comptes. En cas de panne de téléphone, seul le <em>dépannage collègue 1:N</em> face caméra sur le site GPS reste tracé et audité.
                 </div>
               )}
             </div>
@@ -1563,7 +1631,7 @@ export default function LandingPage() {
 
           <div className="flex flex-col sm:flex-row items-center justify-between text-[11px] text-slate-400 gap-3">
             <p>© BAROUBA GROUP. Tous droits réservés.</p>
-            <p className="text-amber-400/80">Version Enterprise 2026.11 • Conforme Standards WGS84 & RGPD / CIL</p>
+            <p className="text-amber-400/80">Watillo v1.2.4 • Watillo Gérant v1.2.2 • Standards WGS84 &amp; RGPD / CIL</p>
           </div>
 
         </div>
