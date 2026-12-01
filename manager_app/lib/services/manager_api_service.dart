@@ -565,6 +565,45 @@ class ManagerApiService {
 
   // ==================== COLLABORATEURS & ENRÔLEMENT ====================
 
+  Future<void> _assertEmployeeQuota({
+    required String orgId,
+    required int addingCount,
+  }) async {
+    final orgResp = await http
+        .get(Uri.parse('$_supabaseUrl/rest/v1/pointage_organizations?id=eq.$orgId&select=security_config&limit=1'), headers: _headers)
+        .timeout(const Duration(seconds: 8));
+    if (orgResp.statusCode != 200) return;
+    final orgRows = jsonDecode(orgResp.body) as List<dynamic>;
+    if (orgRows.isEmpty) return;
+
+    final sc = (orgRows.first['security_config'] is Map)
+        ? Map<String, dynamic>.from(orgRows.first['security_config'] as Map)
+        : <String, dynamic>{};
+
+    int? limit;
+    final rawMax = sc['max_employees'];
+    if (rawMax is num && rawMax.toInt() > 0) {
+      limit = rawMax.toInt();
+    } else if (sc['subscription_plan'] == 'starter' || sc['employee_range'] == '1-5') {
+      limit = 5;
+    } else if (sc['subscription_plan'] == 'croissance' || sc['employee_range'] == '6-15') {
+      limit = 15;
+    }
+
+    if (limit == null) return;
+
+    final empResp = await http
+        .get(Uri.parse('$_supabaseUrl/rest/v1/pointage_employees?org_id=eq.$orgId&is_active=eq.true&select=id'), headers: _headers)
+        .timeout(const Duration(seconds: 8));
+    if (empResp.statusCode != 200) return;
+    final activeCount = (jsonDecode(empResp.body) as List<dynamic>).length;
+
+    if (activeCount + addingCount > limit) {
+      final planLabel = limit == 5 ? 'Pack Starter (max 5)' : 'Pack Croissance (max 15)';
+      throw Exception('Quota du $planLabel atteint ($activeCount/$limit actifs). Passez au forfait supérieur depuis Paramètres → Abonnement sur le portail Web.');
+    }
+  }
+
   Future<void> saveEmployee({
     required String orgId,
     String? employeeId,
@@ -575,6 +614,9 @@ class ManagerApiService {
     String? establishmentId,
     String? scheduleId,
   }) async {
+    if (employeeId == null) {
+      await _assertEmployeeQuota(orgId: orgId, addingCount: 1);
+    }
     final token = 'PPRO-${100000 + (DateTime.now().microsecondsSinceEpoch % 900000)}';
     final body = <String, dynamic>{
       'org_id': orgId,
@@ -605,6 +647,8 @@ class ManagerApiService {
     String? establishmentId,
     String? scheduleId,
   }) async {
+    if (rows.isEmpty) return 0;
+    await _assertEmployeeQuota(orgId: orgId, addingCount: rows.length);
     int count = 0;
     for (final row in rows) {
       final rowSiteId = (row['establishment_id']?.toString() ?? '').trim();

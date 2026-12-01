@@ -1,15 +1,24 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import { Lock, Mail, ShieldCheck, ArrowRight, Building, KeyRound, Sparkles } from 'lucide-react';
+import { hashPasswordSha256, normalizeEmail } from '@/lib/auth-crypto';
+import { resolveOrgPlan } from '@/lib/plans';
+import { WatilloLogo } from '@/components/watillo-logo';
+import { VipPunctualityCard } from '@/components/landing/VipPunctualityCard';
+import { ArrowRight, CheckCircle2, Eye, EyeOff, Lock, Mail, ShieldCheck } from 'lucide-react';
 
-export default function LoginPage() {
-  const router = useRouter();
+function LoginContent() {
+  const searchParams = useSearchParams();
+  const rawRedirect = searchParams.get('redirect') || '/dashboard';
+  const safeRedirect =
+    rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '/dashboard';
+
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -18,11 +27,11 @@ export default function LoginPage() {
     setLoading(true);
     setError(null);
 
-    const cleanId = identifier.trim().toLowerCase();
-    const cleanPass = password.trim();
+    const cleanId = normalizeEmail(identifier);
+    const cleanPass = password;
 
     if (!cleanId || !cleanPass) {
-      setError("Veuillez renseigner votre email professionnel (ou code entreprise) et votre mot de passe.");
+      setError('Veuillez renseigner votre email professionnel (ou code entreprise) et votre mot de passe.');
       setLoading(false);
       return;
     }
@@ -30,18 +39,16 @@ export default function LoginPage() {
     try {
       const supabase = createClient();
 
-      // 1. Recherche sécurisée de l'entreprise correspondante dans Supabase
       const { data: orgs, error: fetchErr } = await supabase
         .from('pointage_organizations')
-        .select('*');
+        .select('id, name, org_code, security_config, created_at');
 
       if (fetchErr) {
-        console.warn("Supabase query error:", fetchErr);
+        throw new Error('Impossible de joindre le serveur d’authentification.');
       }
 
-      // Recherche par email manager ou par code organisation (ex: ORG-NB-2026-3653TB)
       const matchedOrg = (orgs || []).find((o: any) => {
-        const mgrEmail = (o.security_config?.manager_email || '').toLowerCase().trim();
+        const mgrEmail = normalizeEmail(o.security_config?.manager_email || '');
         const orgCode = (o.org_code || '').toLowerCase().trim();
         return mgrEmail === cleanId || orgCode === cleanId;
       });
@@ -54,30 +61,36 @@ export default function LoginPage() {
             event_type: 'LOGIN_FAILED',
             severity: 'WARNING',
             actor_identifier: cleanId,
-            details: { reason: 'Identifiant ou code organisation introuvable' }
-          })
+            details: { reason: 'Identifiant ou code entreprise introuvable' },
+          }),
         }).catch(() => {});
 
-        setError("Identifiant introuvable. Veuillez vérifier votre adresse email professionnelle ou votre code organisation.");
+        setError(
+          'Compte entreprise introuvable. Vérifiez votre email professionnel ou votre code établissement.'
+        );
         setLoading(false);
         return;
       }
 
-      // 2. Vérification du mot de passe
-      const expectedPass = matchedOrg.security_config?.manager_password;
+      const sc = matchedOrg.security_config || {};
       let isAuthenticated = false;
 
-      // Tentative Supabase Auth
       try {
         const { error: authErr } = await supabase.auth.signInWithPassword({
-          email: matchedOrg.security_config?.manager_email || cleanId,
+          email: sc.manager_email || cleanId,
           password: cleanPass,
         });
         if (!authErr) isAuthenticated = true;
       } catch {}
 
-      // Vérification mot de passe configuré
-      if (!isAuthenticated && expectedPass && expectedPass === cleanPass) {
+      if (!isAuthenticated && sc.manager_password_hash) {
+        const expectedHash = await hashPasswordSha256(cleanPass, matchedOrg.org_code || '');
+        if (expectedHash === sc.manager_password_hash) {
+          isAuthenticated = true;
+        }
+      }
+
+      if (!isAuthenticated && !sc.manager_password_hash && sc.manager_password && sc.manager_password === cleanPass) {
         isAuthenticated = true;
       }
 
@@ -90,18 +103,17 @@ export default function LoginPage() {
             org_code: matchedOrg.org_code,
             event_type: 'LOGIN_FAILED',
             severity: 'CRITICAL',
-            actor_name: matchedOrg.security_config?.manager_name || null,
+            actor_name: sc.manager_name || null,
             actor_identifier: cleanId,
-            details: { reason: 'Mot de passe incorrect', org_name: matchedOrg.name }
-          })
+            details: { reason: 'Mot de passe incorrect', org_name: matchedOrg.name },
+          }),
         }).catch(() => {});
 
-        setError("Mot de passe incorrect pour cet espace entreprise. Veuillez réessayer.");
+        setError('Mot de passe incorrect pour cet espace entreprise. Veuillez réessayer.');
         setLoading(false);
         return;
       }
 
-      // Journaliser la connexion réussie dans le registre d'audit immuable
       await fetch('/api/audit/log', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -110,138 +122,216 @@ export default function LoginPage() {
           org_code: matchedOrg.org_code,
           event_type: 'LOGIN_SUCCESS',
           severity: 'INFO',
-          actor_name: matchedOrg.security_config?.manager_name || 'Dirigeant',
-          actor_identifier: matchedOrg.security_config?.manager_email || cleanId,
-          details: { org_name: matchedOrg.name }
-        })
+          actor_name: sc.manager_name || 'Dirigeant',
+          actor_identifier: sc.manager_email || cleanId,
+          details: { org_name: matchedOrg.name },
+        }),
       }).catch(() => {});
 
-      // 3. Mémorisation stricte et isolée de l'organisation connectée
+      const resolved = resolveOrgPlan(sc);
+
       if (typeof window !== 'undefined') {
         localStorage.setItem('pointage_org_id', matchedOrg.id);
         localStorage.setItem('pointage_org_name', matchedOrg.name);
         localStorage.setItem('pointage_org_code', matchedOrg.org_code);
-        if (matchedOrg.security_config?.manager_name) {
-          localStorage.setItem('pointage_manager_name', matchedOrg.security_config.manager_name);
-        }
-        if (matchedOrg.security_config?.manager_email) {
-          localStorage.setItem('pointage_manager_email', matchedOrg.security_config.manager_email);
-        }
-        if (matchedOrg.security_config?.org_logo) {
-          localStorage.setItem('pointage_org_logo', matchedOrg.security_config.org_logo);
-        } else {
-          localStorage.removeItem('pointage_org_logo');
-        }
+        localStorage.setItem('pointage_subscription_plan', resolved.plan.id);
+        localStorage.setItem('pointage_security_config', JSON.stringify(sc));
 
-        // Poser les cookies de session et d'organisation active
+        if (sc.manager_name) localStorage.setItem('pointage_manager_name', sc.manager_name);
+        else localStorage.removeItem('pointage_manager_name');
+
+        if (sc.manager_email) localStorage.setItem('pointage_manager_email', sc.manager_email);
+        else localStorage.removeItem('pointage_manager_email');
+
+        if (sc.org_logo) localStorage.setItem('pointage_org_logo', sc.org_logo);
+        else localStorage.removeItem('pointage_org_logo');
+
         document.cookie = `pointage_active_org_id=${matchedOrg.id}; path=/; max-age=86400; SameSite=Lax`;
-        document.cookie = `pointage_active_org_code=${matchedOrg.org_code}; path=/; max-age=86400; SameSite=Lax`;
+        document.cookie = `pointage_active_org_code=${encodeURIComponent(matchedOrg.org_code)}; path=/; max-age=86400; SameSite=Lax`;
         document.cookie = 'pointage_manager_session=manager_authenticated; path=/; max-age=86400; SameSite=Lax';
 
         window.dispatchEvent(new Event('pointage_org_updated'));
       }
 
-      // 4. Redirection vers le tableau de bord de CETTE entreprise exclusivement
-      window.location.href = '/dashboard';
+      window.location.href = safeRedirect;
     } catch (err: any) {
-      console.error(err);
-      setError(err?.message || "Erreur de connexion au serveur.");
+      setError(err?.message || 'Erreur de connexion au serveur.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col justify-center items-center px-4 py-12 relative overflow-hidden font-sans">
-      {/* Background decoration */}
-      <div className="absolute -top-40 -right-40 w-96 h-96 bg-blue-600/20 rounded-full blur-3xl pointer-events-none"></div>
-      <div className="absolute -bottom-40 -left-40 w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl pointer-events-none"></div>
-
-      <div className="w-full max-w-md bg-slate-900/90 backdrop-blur-xl border border-slate-800 rounded-3xl p-8 shadow-2xl relative z-10">
-        {/* En-tête */}
-        <div className="text-center mb-8">
-          <div className="inline-flex w-14 h-14 rounded-2xl bg-blue-600 items-center justify-center text-white text-2xl shadow-lg shadow-blue-500/30 mb-4">
-            <i className="fa-solid fa-fingerprint"></i>
+    <div className="min-h-screen bg-[#F4F7FD] text-slate-900 flex items-center justify-center p-4 sm:p-6 lg:p-10 font-sans">
+      <div className="w-full max-w-5xl rounded-[32px] overflow-hidden bg-white border border-slate-200/90 shadow-2xl shadow-blue-950/10 grid grid-cols-1 lg:grid-cols-12">
+        {/* PANNEAU GAUCHE : IDENTITÉ FORTE WATILLO ENTERPRISE */}
+        <aside className="lg:col-span-5 bg-gradient-to-br from-[#0B1224] via-[#10265E] to-[#1D4ED8] text-white p-7 sm:p-9 flex flex-col justify-between relative overflow-hidden">
+          <div className="pointer-events-none absolute -right-20 -bottom-20 opacity-[0.07]">
+            <WatilloLogo className="w-80 h-80" color="#FFFFFF" accentColor="#38BDF8" />
           </div>
-          <h1 className="text-2xl font-black text-white tracking-tight">PointagePro Enterprise</h1>
-          <p className="text-xs text-slate-400 mt-1">Connexion Sécurisée à l'Espace Dirigeant</p>
-          <div className="inline-flex items-center gap-1.5 mt-3 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-[11px] font-semibold text-blue-400">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Isolation Multi-Entreprises Certifiée</span>
-          </div>
-        </div>
+          <div className="pointer-events-none absolute top-0 right-0 w-56 h-56 bg-sky-400/15 rounded-full blur-3xl" />
 
-        {/* Message d'erreur */}
-        {error && (
-          <div className="mb-6 p-3.5 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-medium animate-fadeIn">
-            {error}
-          </div>
-        )}
+          <div className="space-y-8 relative z-10">
+            <Link href="/" className="inline-flex items-center gap-3 group">
+              <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 backdrop-blur-md flex items-center justify-center shadow-sm group-hover:scale-105 transition">
+                <WatilloLogo className="w-7 h-7" color="#FFFFFF" accentColor="#10B981" />
+              </div>
+              <div>
+                <span className="font-black text-lg tracking-tight text-white flex items-center gap-2">
+                  Watillo
+                  <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-white/15 text-sky-200 border border-white/25">
+                    Enterprise
+                  </span>
+                </span>
+              </div>
+            </Link>
 
-        {/* Formulaire */}
-        <form onSubmit={handleLogin} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-              Email Professionnel ou Code Entreprise
-            </label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-              <input
-                type="text"
-                required
-                value={identifier}
-                onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="Ex: direction@entreprise.com ou ORG-..."
-                className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl pl-10 pr-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition placeholder-slate-500"
-              />
+            <div className="space-y-3">
+              <h2 className="text-2xl sm:text-3xl font-black leading-tight tracking-tight">
+                Pilotez la présence de vos équipes avec exactitude.
+              </h2>
+              <p className="text-xs sm:text-sm text-blue-100/90 leading-relaxed">
+                Retrouvez votre cockpit temps réel, vos relevés d’assiduité prêts pour la paie et le classement VIP de votre entreprise.
+              </p>
+            </div>
+
+            {/* Aperçu signature EMV Watillo */}
+            <div className="hidden sm:block">
+              <VipPunctualityCard presetKey="Irréprochable" interactiveBareme={false} compact />
+            </div>
+
+            <div className="space-y-2.5 text-xs text-blue-100 font-semibold pt-2">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>Chaque entreprise accède uniquement à son espace dédié</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>Synchronisation directe avec Watillo &amp; Watillo Gérant Android</span>
+              </div>
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-              Mot de Passe Sécurisé
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••••••"
-                className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl pl-10 pr-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition placeholder-slate-500"
-              />
-            </div>
+          <div className="pt-8 mt-8 border-t border-white/15 text-[11px] text-blue-200/80 relative z-10">
+            © BAROUBA GROUP • Tous droits réservés.
           </div>
+        </aside>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full mt-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold py-3 px-4 rounded-xl text-sm transition shadow-lg shadow-blue-600/30 flex items-center justify-center space-x-2 active:scale-95"
-          >
-            {loading ? (
-              <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-            ) : (
-              <>
-                <span>Accéder à mon Espace Entreprise</span>
-                <ArrowRight className="w-4 h-4" />
-              </>
+        {/* PANNEAU DROIT : FORMULAIRE ÉPURÉ */}
+        <main className="lg:col-span-7 p-7 sm:p-11 flex flex-col justify-center">
+          <div className="max-w-md w-full mx-auto space-y-6">
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-[11px] font-extrabold text-[#1D4ED8]">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Accès Direction &amp; RH</span>
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
+                Connexion Entreprise
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500">
+                Saisissez vos identifiants pour ouvrir votre tableau de bord Watillo.
+              </p>
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold animate-fadeIn"
+              >
+                {error}
+              </div>
             )}
-          </button>
-        </form>
 
-        {/* Footer Inscription */}
-        <div className="mt-8 pt-6 border-t border-slate-800/80 text-center">
-          <p className="text-xs text-slate-400 mb-2">Votre entreprise n'est pas encore enregistrée ?</p>
-          <Link
-            href="/register"
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-400 hover:text-amber-300 transition"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span>Créer le compte de mon entreprise (Essai 14 jours)</span>
-          </Link>
-        </div>
+            <form onSubmit={handleLogin} className="space-y-5">
+              <div>
+                <label htmlFor="login-id" className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Email professionnel ou Code Entreprise
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                  <input
+                    id="login-id"
+                    type="text"
+                    required
+                    autoComplete="username"
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    placeholder="Ex: direction@baroubagroup.com ou ORG-..."
+                    className="w-full bg-[#F8FAFC] hover:bg-white focus:bg-white border border-slate-200 text-slate-900 rounded-2xl pl-10 pr-4 py-3 text-sm font-semibold focus:outline-none focus:border-[#1D4ED8] focus:ring-4 focus:ring-blue-500/10 transition placeholder-slate-400"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="login-password" className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Mot de passe
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                  <input
+                    id="login-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••••••"
+                    className="w-full bg-[#F8FAFC] hover:bg-white focus:bg-white border border-slate-200 text-slate-900 rounded-2xl pl-10 pr-10 py-3 text-sm font-semibold focus:outline-none focus:border-[#1D4ED8] focus:ring-4 focus:ring-blue-500/10 transition placeholder-slate-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                    className="absolute right-3.5 top-3.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full bg-gradient-to-r from-[#1D4ED8] to-[#2563EB] hover:from-blue-700 hover:to-blue-600 disabled:opacity-50 text-white font-black py-3.5 px-5 rounded-2xl text-sm transition shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 active:scale-[0.99] cursor-pointer"
+              >
+                {loading ? (
+                  <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                ) : (
+                  <>
+                    <span>Accéder à mon espace</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </form>
+
+            <div className="pt-5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <span className="text-slate-500 font-medium">Nouveau sur Watillo ?</span>
+              <Link
+                href="/register"
+                className="inline-flex items-center gap-1.5 font-extrabold text-[#1D4ED8] hover:text-blue-800 transition"
+              >
+                <span>Créer un compte entreprise (14 jours gratuits)</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+          </div>
+        </main>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#F4F7FD] flex items-center justify-center text-slate-500 text-xs font-bold">
+          Chargement Watillo Enterprise...
+        </div>
+      }
+    >
+      <LoginContent />
+    </Suspense>
   );
 }

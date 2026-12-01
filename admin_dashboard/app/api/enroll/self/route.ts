@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { checkEmployeeQuota } from '@/lib/plans';
 
 export async function GET(req: NextRequest) {
   const orgCode = req.nextUrl.searchParams.get('org')?.trim();
@@ -147,6 +148,27 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { success: false, error: 'Veuillez saisir votre Nom & Prénoms complets.' },
         { status: 400 }
+      );
+    }
+
+    // Vérifier le quota actif du forfait de l'entreprise avant de créer un nouveau profil
+    const { count: activeEmployeesCount } = await supabase
+      .from('pointage_employees')
+      .select('id', { count: 'exact', head: true })
+      .eq('org_id', orgData.id)
+      .eq('is_active', true);
+
+    const quota = checkEmployeeQuota(sc, activeEmployeesCount || 0, 1);
+    if (!quota.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          quota_exceeded: true,
+          error:
+            quota.reason ||
+            `Effectif maximum atteint pour ce forfait (${quota.limit} collaborateurs). Contactez votre direction.`,
+        },
+        { status: 403 }
       );
     }
 

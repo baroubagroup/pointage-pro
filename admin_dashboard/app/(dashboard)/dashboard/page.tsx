@@ -307,25 +307,25 @@ export default function DashboardPage() {
 
       {/* ==================== BANNIÈRE D'ONBOARDING ET BIENVENUE NOUVELLE ENTREPRISE ==================== */}
       {showOnboardingSuccess && (
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 p-6 text-slate-950 shadow-xl shadow-amber-500/20 animate-fadeIn">
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#0F2A7A] via-[#1D4ED8] to-[#0B1224] p-6 text-white shadow-xl shadow-blue-950/20 animate-fadeIn">
           <div className="flex items-start justify-between gap-4">
             <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-black/10 flex items-center justify-center shrink-0">
-                <Sparkles className="w-6 h-6 text-slate-950" />
+              <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+                <Sparkles className="w-6 h-6 text-emerald-300" />
               </div>
               <div className="space-y-1">
-                <div className="inline-flex items-center gap-2 px-3 py-0.5 rounded-full bg-slate-950 text-amber-300 text-[11px] font-black uppercase tracking-wider">
+                <div className="inline-flex items-center gap-2 px-3 py-0.5 rounded-full bg-emerald-400 text-slate-950 text-[11px] font-black uppercase tracking-wider">
                   🎉 Entreprise Enregistrée • Essai 14 Jours Actif
                 </div>
-                <h2 className="text-xl font-black text-slate-950">
-                  Félicitations et bienvenue sur PointagePro{onboardingOrgName ? `, ${onboardingOrgName}` : ''} !
+                <h2 className="text-xl font-black text-white">
+                  Félicitations et bienvenue sur Watillo Enterprise{onboardingOrgName ? `, ${onboardingOrgName}` : ''} !
                 </h2>
-                <p className="text-xs text-slate-900 font-medium max-w-2xl leading-relaxed">
-                  Votre espace gérant multi-entreprises est prêt avec votre code organisation officiel :{' '}
-                  <strong className="font-mono font-black bg-slate-950 text-amber-300 px-2.5 py-0.5 rounded-lg text-xs tracking-wider">
-                    {onboardingOrgCode || 'ORG-ENT-2026-XXXX'}
+                <p className="text-xs text-blue-100 font-medium max-w-2xl leading-relaxed">
+                  Votre espace gérant isolé est prêt avec votre code organisation officiel :{' '}
+                  <strong className="font-mono font-black bg-white text-[#1D4ED8] px-2.5 py-0.5 rounded-lg text-xs tracking-wider">
+                    {onboardingOrgCode || 'ORG-WTL-XXXX'}
                   </strong>
-                  . Vos employés saisiront ce code sur l'application Android pour pointer par satellite.
+                  . Vos employés saisiront ce code sur l&apos;application Android pour pointer sur site.
                 </p>
                 
                 {/* 3 étapes guidées */}

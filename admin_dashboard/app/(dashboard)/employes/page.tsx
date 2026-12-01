@@ -3,6 +3,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { Header } from '@/components/header';
 import { createClient } from '@/lib/supabase/client';
+import { checkEmployeeQuota } from '@/lib/plans';
+import Link from 'next/link';
 import * as XLSX from 'xlsx';
 import { 
   UserPlus, 
@@ -62,6 +64,17 @@ export default function EmployeesPage() {
   const [currentOrgId, setCurrentOrgId] = useState<string>(() => (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') || '' : ''));
   const [orgCode, setOrgCode] = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_code') || '' : ''));
   const [orgName, setOrgName] = useState(() => (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_name') || '' : ''));
+  const [orgSecurityConfig, setOrgSecurityConfig] = useState<Record<string, any>>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        return JSON.parse(localStorage.getItem('pointage_security_config') || '{}');
+      } catch {
+        return {};
+      }
+    }
+    return {};
+  });
+  const [quotaError, setQuotaError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
 
@@ -117,7 +130,7 @@ export default function EmployeesPage() {
 
   const handleShareWhatsApp = (emp: Employee) => {
     const link = getMagicLink(emp);
-    const text = `Bonjour ${emp.name},\nVoici votre *Lien Magique d'Activation* pour l'application PointagePro (${orgName}) :\n\n👉 Cliquez directement ici pour activer votre compte :\n${link}\n\nVotre Matricule : *${emp.matricule}*\nCode Jeton : *${emp.token}*\nCode Établissement : *${orgCode}*\n\nInstallez l'application PointagePro et cliquez sur ce lien pour lier votre téléphone en 1 clic !`;
+    const text = `Bonjour ${emp.name},\nVoici votre *Lien Magique d'Activation* pour l'application Watillo (${orgName}) :\n\n👉 Cliquez directement ici pour activer votre compte :\n${link}\n\nVotre Matricule : *${emp.matricule}*\nCode Jeton : *${emp.token}*\nCode Établissement : *${orgCode}*\n\nInstallez l'application Watillo et cliquez sur ce lien pour lier votre téléphone en 1 clic !`;
     
     const cleanPhone = (emp.phone || '').replace(/[^0-9]/g, '');
     const waUrl = cleanPhone.length >= 8 
@@ -134,18 +147,21 @@ export default function EmployeesPage() {
       const activeOrgId = typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null;
       const activeOrgCode = typeof window !== 'undefined' ? localStorage.getItem('pointage_org_code') : null;
 
-      // 0. Charger l'organisation & code multi-tenant
+      if (!activeOrgId && !activeOrgCode) {
+        setLoading(false);
+        return;
+      }
+
+      // 0. Charger l'organisation & code multi-tenant (strictement isolé)
       let orgQuery = supabase
         .from('pointage_organizations')
-        .select('id, name, org_code');
+        .select('id, name, org_code, security_config');
       if (activeOrgId) {
         orgQuery = orgQuery.eq('id', activeOrgId);
-      } else if (activeOrgCode && activeOrgCode !== 'ORG-8492') {
+      } else if (activeOrgCode) {
         orgQuery = orgQuery.eq('org_code', activeOrgCode);
-      } else {
-        orgQuery = orgQuery.order('created_at', { ascending: false }).limit(1);
       }
-      const { data: orgData } = await orgQuery.single();
+      const { data: orgData } = await orgQuery.maybeSingle();
 
       let resolvedOrgId = activeOrgId || currentOrgId;
       if (orgData) {
@@ -153,6 +169,12 @@ export default function EmployeesPage() {
         setCurrentOrgId(orgData.id);
         if (orgData.org_code) setOrgCode(orgData.org_code);
         if (orgData.name) setOrgName(orgData.name);
+        if (orgData.security_config) {
+          setOrgSecurityConfig(orgData.security_config);
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('pointage_security_config', JSON.stringify(orgData.security_config));
+          }
+        }
       }
 
       // 1. Charger les sites de cette entreprise
@@ -243,6 +265,21 @@ export default function EmployeesPage() {
   const handleAddEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
+    setQuotaError(null);
+
+    const supabase = createClient();
+
+    // Vérification stricte du quota selon le forfait actif en base
+    const [{ data: freshOrg }, { count: activeCount }] = await Promise.all([
+      supabase.from('pointage_organizations').select('security_config').eq('id', currentOrgId).maybeSingle(),
+      supabase.from('pointage_employees').select('id', { count: 'exact', head: true }).eq('org_id', currentOrgId).eq('is_active', true),
+    ]);
+    const latestConfig = freshOrg?.security_config || orgSecurityConfig;
+    const quota = checkEmployeeQuota(latestConfig, activeCount ?? employees.length, 1);
+    if (!quota.allowed) {
+      setQuotaError(quota.reason || 'Quota maximum atteint pour votre forfait actuel.');
+      return;
+    }
 
     const token = 'PPRO-' + Math.floor(100000 + Math.random() * 900000);
     const matricule = 'OUA-2026-00' + (employees.length + 1);
@@ -469,6 +506,19 @@ export default function EmployeesPage() {
     const siteId = massSiteId || selectedSiteId || (establishments[0]?.id ?? null);
     const scheduleId = massScheduleId || selectedScheduleId || (schedules[0]?.id ?? null);
 
+    // Vérification stricte du quota avant l'import massif
+    const [{ data: freshOrg }, { count: activeCount }] = await Promise.all([
+      supabase.from('pointage_organizations').select('security_config').eq('id', currentOrgId).maybeSingle(),
+      supabase.from('pointage_employees').select('id', { count: 'exact', head: true }).eq('org_id', currentOrgId).eq('is_active', true),
+    ]);
+    const latestConfig = freshOrg?.security_config || orgSecurityConfig;
+    const quota = checkEmployeeQuota(latestConfig, activeCount ?? employees.length, massValidRows.length);
+    if (!quota.allowed) {
+      setQuotaError(quota.reason || 'Import bloqué : le volume dépasse le plafond de votre forfait actuel.');
+      setMassStep('preview');
+      return;
+    }
+
     const newlyCreated: any[] = [];
     const total = massValidRows.length;
     const batchSize = 25; // Par lots de 25 pour une insertion fluide
@@ -671,11 +721,17 @@ export default function EmployeesPage() {
     }
   };
 
+  const quotaStatus = checkEmployeeQuota(orgSecurityConfig, employees.length, 0);
+  const canAddMore = checkEmployeeQuota(orgSecurityConfig, employees.length, 1).allowed;
+  const massExceedsQuota =
+    massValidRows.length > 0 &&
+    !checkEmployeeQuota(orgSecurityConfig, employees.length, massValidRows.length).allowed;
+
   return (
     <div className="space-y-6">
       <Header
         title="Employés & Enrôlement Sécurisé"
-        subtitle="Gestion des collaborateurs, affectation des plannings (Lun-Ven, Lun-Sam) et liaison matérielle unique"
+        subtitle="Gestion des collaborateurs, contrôle de quota par forfait, affectation des plannings et liaison matérielle unique"
         actionButton={
           <div className="flex items-center gap-2">
             <button
@@ -688,6 +744,7 @@ export default function EmployeesPage() {
             </button>
             <button
               onClick={() => {
+                setQuotaError(null);
                 setMassStep('upload');
                 setMassValidRows([]);
                 setMassInvalidRows([]);
@@ -696,7 +753,7 @@ export default function EmployeesPage() {
                 setShowMassModal(true);
               }}
               className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl transition shadow-sm"
-              title="Importer en 1 clic 500+ élèves ou collaborateurs depuis Excel / CSV avec pré-validation"
+              title="Importer en 1 clic des élèves ou collaborateurs depuis Excel / CSV avec pré-validation"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>📊 Import en Masse (Excel/CSV)</span>
@@ -710,8 +767,19 @@ export default function EmployeesPage() {
               <span>📲 Enrôler par Scan Caméra</span>
             </button>
             <button
-              onClick={() => setShowAddModal(true)}
-              className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs px-4 py-2 rounded-xl transition shadow-sm"
+              onClick={() => {
+                if (!canAddMore) {
+                  setQuotaError(checkEmployeeQuota(orgSecurityConfig, employees.length, 1).reason || 'Quota atteint.');
+                  return;
+                }
+                setQuotaError(null);
+                setShowAddModal(true);
+              }}
+              className={`flex items-center gap-2 font-bold text-xs px-4 py-2 rounded-xl transition shadow-sm ${
+                canAddMore
+                  ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                  : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
+              }`}
             >
               <UserPlus className="w-3.5 h-3.5" />
               <span>Nouveau Collaborateur</span>
@@ -719,6 +787,56 @@ export default function EmployeesPage() {
           </div>
         }
       />
+
+      {/* Indicateur de Quota selon le Pack choisi */}
+      <div
+        className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+          !canAddMore
+            ? 'bg-amber-50 border-amber-300 text-amber-950'
+            : 'bg-white border-slate-200/90 text-slate-800 shadow-2xs'
+        }`}
+      >
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-black text-[#1D4ED8] bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full">
+              {quotaStatus.plan.name}
+            </span>
+            <span className="text-xs font-extrabold">
+              {quotaStatus.limit === null
+                ? `${employees.length} collaborateurs actifs • Effectif illimité`
+                : `${employees.length} / ${quotaStatus.limit} places utilisées (${quotaStatus.remaining} restante${
+                    (quotaStatus.remaining || 0) > 1 ? 's' : ''
+                  })`}
+            </span>
+          </div>
+          {!canAddMore && (
+            <p className="text-xs font-semibold text-amber-900">
+              Vous avez atteint le plafond de votre {quotaStatus.plan.name}. Passez au forfait supérieur pour enrôler plus de collaborateurs.
+            </p>
+          )}
+        </div>
+        <Link
+          href="/parametres?tab=abonnement"
+          className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D4ED8] hover:bg-blue-700 text-white font-extrabold text-xs shadow-sm transition"
+        >
+          <span>{canAddMore ? 'Gérer mon forfait' : 'Passer au pack supérieur →'}</span>
+        </Link>
+      </div>
+
+      {quotaError && (
+        <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-xs text-rose-800 font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-2 animate-fadeIn">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{quotaError}</span>
+          </div>
+          <Link
+            href="/parametres?tab=abonnement"
+            className="shrink-0 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-[11px]"
+          >
+            Mettre à niveau mon pack &rarr;
+          </Link>
+        </div>
+      )}
 
       {toastMsg && (
         <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-semibold flex items-center gap-2 animate-fade-in">
@@ -1477,14 +1595,14 @@ export default function EmployeesPage() {
 
                   {/* Rappel Code Établissement Mobile */}
                   <div className="p-3 bg-slate-100 rounded-xl text-[11px] text-slate-600 max-w-md mx-auto">
-                    💡 <strong>Enrôlement Mobile 2FA :</strong> Les utilisateurs peuvent aussi simplement ouvrir leur app PointagePro, choisir <em>« Rejoindre mon Établissement »</em> et saisir le code organisation (<strong>ORG-8492</strong>) avec leur matricule !
+                    💡 <strong>Enrôlement Mobile 2FA :</strong> Les utilisateurs peuvent aussi simplement ouvrir leur app Watillo, choisir <em>« Rejoindre mon Établissement »</em> et saisir le code organisation (<strong>{orgCode || 'ORG-XXXX'}</strong>) avec leur matricule !
                   </div>
                 </div>
               )}
             </div>
 
             {/* Pied de la Modal avec Boutons d'Action */}
-            <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex items-center justify-between shrink-0">
+            <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/60 flex items-center justify-between shrink-0 gap-3 flex-wrap">
               {massStep === 'upload' && (
                 <>
                   <button
@@ -1502,6 +1620,19 @@ export default function EmployeesPage() {
 
               {massStep === 'preview' && (
                 <>
+                  {massExceedsQuota && (
+                    <div className="w-full p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center justify-between gap-2">
+                      <span>
+                        Quota dépassé : votre {quotaStatus.plan.name} autorise encore {quotaStatus.remaining} profil(s) ({massValidRows.length} détectés dans le fichier).
+                      </span>
+                      <Link
+                        href="/parametres?tab=abonnement"
+                        className="px-3 py-1 rounded-lg bg-rose-600 text-white font-extrabold text-[11px] shrink-0"
+                      >
+                        Évoluer de pack
+                      </Link>
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -1515,7 +1646,7 @@ export default function EmployeesPage() {
                   </button>
                   <button
                     type="button"
-                    disabled={massValidRows.length === 0}
+                    disabled={massValidRows.length === 0 || massExceedsQuota}
                     onClick={executeBatchImport}
                     className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md transition disabled:opacity-40 flex items-center gap-2"
                   >

@@ -31,7 +31,7 @@ function RejoindreContent() {
   const [showInstallPrompt, setShowInstallPrompt] = useState(false);
 
   const [orgLogo, setOrgLogo] = useState<string | null>(null);
-  const [orgName, setOrgName] = useState<string>(nameParam || 'PointagePro');
+  const [orgName, setOrgName] = useState<string>(nameParam || 'Watillo');
   const [admissionPolicy, setAdmissionPolicy] = useState<'STRICT' | 'MODERATE' | 'OPEN'>('STRICT');
   const [orgLoadError, setOrgLoadError] = useState<string | null>(null);
   const [loadingOrg, setLoadingOrg] = useState(true);
@@ -55,7 +55,7 @@ function RejoindreContent() {
         const data = await res.json();
         if (!active) return;
         if (data?.success && data.org) {
-          setOrgName(data.org.name || nameParam || 'PointagePro');
+          setOrgName(data.org.name || nameParam || 'Watillo');
           setOrgLogo(data.org.org_logo || null);
           setAdmissionPolicy(data.org.admission_policy || 'STRICT');
           setOrgLoadError(null);

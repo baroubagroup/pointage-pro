@@ -31,10 +31,12 @@ import {
   HelpCircle,
   Lock,
   Scan,
-  Camera
+  Camera,
+  Trophy,
+  Info
 } from 'lucide-react';
 
-type EmpTab = 'pointage' | 'activite' | 'profil';
+type EmpTab = 'pointage' | 'activite' | 'classement' | 'profil';
 type WorkPhase = 'notArrived' | 'working' | 'onBreak' | 'completed';
 
 export default function MaquetteEmployePage() {
@@ -43,9 +45,9 @@ export default function MaquetteEmployePage() {
   const [activeTab, setActiveTab] = useState<EmpTab>('pointage');
   const [enrollTab, setEnrollTab] = useState<'scan' | 'org' | 'reverse'>('org');
 
-  // Données réelles Supabase pour aperçu fidèle
-  const [orgName, setOrgName] = useState('NAFA BUSINESS');
-  const [orgCode, setOrgCode] = useState('ORG-NTMHH-NB');
+  // Données réelles Supabase pour aperçu fidèle (strictement isolé à l'entreprise active)
+  const [orgName, setOrgName] = useState('Votre Entreprise');
+  const [orgCode, setOrgCode] = useState('ORG-WTL-XXXX');
   const [orgLogo, setOrgLogo] = useState<string | null>(null);
   const [admissionPolicy, setAdmissionPolicy] = useState<'STRICT' | 'MODERATE' | 'OPEN'>('STRICT');
   const [holidays, setHolidays] = useState<any[]>([]);
@@ -86,9 +88,11 @@ export default function MaquetteEmployePage() {
   const [toast, setToast] = useState<string | null>(null);
 
   // Champs aperçu enrôlement sans date de naissance
-  const [demoOrgInput, setDemoOrgInput] = useState('ORG-NTMHH-NB');
+  const [demoOrgInput, setDemoOrgInput] = useState('ORG-WTL-XXXX');
   const [demoNameInput, setDemoNameInput] = useState('');
   const [demoMatInput, setDemoMatInput] = useState('');
+  const [leaderboardItems, setLeaderboardItems] = useState<any[]>([]);
+  const [showBaremeModal, setShowBaremeModal] = useState(false);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -112,7 +116,8 @@ export default function MaquetteEmployePage() {
         const supabase = createClient();
         const storedOrgId =
           typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null;
-        const targetOrgId = storedOrgId || '53055b65-de5a-40af-9f1c-d27bd83e7c68';
+        if (!storedOrgId) return;
+        const targetOrgId = storedOrgId;
 
         const { data: org } = await supabase
           .from('pointage_organizations')
@@ -189,6 +194,14 @@ export default function MaquetteEmployePage() {
             .limit(40);
           if (justs) setJustifications(justs);
         }
+
+        try {
+          const lbRes = await fetch(`/api/leaderboard?org_id=${encodeURIComponent(targetOrgId)}`);
+          const lbJson = await lbRes.json();
+          if (lbJson?.success && Array.isArray(lbJson.leaderboard)) {
+            setLeaderboardItems(lbJson.leaderboard);
+          }
+        } catch {}
       } catch {
         // Fallback silencieux si hors-ligne
       }
@@ -1231,6 +1244,84 @@ export default function MaquetteEmployePage() {
                 </div>
               )}
 
+              {/* ONGLET 2B : CLASSEMENT & CARTE DE PONCTUALITÉ VIP (v1.2.4) */}
+              {activeTab === 'classement' && (() => {
+                const selfEntry = leaderboardItems.find((e: any) => e.employee_id === currentEmp.id) || leaderboardItems[0];
+                const score = selfEntry?.score ?? 98;
+                const rank = selfEntry?.rank ?? 1;
+                const tierLabel = score >= 95 ? 'BLACK EDITION VIP' : score >= 85 ? 'PLATINUM' : 'ÉMERAUDE';
+                return (
+                  <div className="space-y-3 animate-fadeIn">
+                    <div className="rounded-3xl p-4 border-2 border-amber-400/70 bg-gradient-to-br from-[#0B1224] via-[#151F3A] to-[#262014] text-white shadow-xl space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[9.5px] font-black tracking-wider">
+                          {tierLabel}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="px-2.5 py-0.5 rounded-xl bg-white/10 border border-amber-400/50 text-xs font-black">
+                            🏆 {score} / 100
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowBaremeModal((v) => !v)}
+                            className="w-6 h-6 rounded-full bg-white/15 hover:bg-amber-400 hover:text-slate-950 text-amber-300 flex items-center justify-center cursor-pointer transition"
+                            title="Comprendre le barème"
+                          >
+                            <Info className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <span className="text-[9px] uppercase tracking-widest text-slate-400 font-bold block">
+                            Carte de Ponctualité
+                          </span>
+                          <p className="text-sm font-black truncate">{selfEntry?.full_name || currentEmp.full_name}</p>
+                          <p className="text-[10px] text-amber-300 font-semibold">
+                            {selfEntry?.status_label || 'Irréprochable • Période active'}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-xl bg-emerald-500/20 text-emerald-300 text-xs font-black shrink-0">
+                          #{rank}
+                        </span>
+                      </div>
+                      {showBaremeModal && (
+                        <div className="p-2.5 rounded-2xl bg-black/50 border border-amber-400/30 text-[10px] text-slate-200 space-y-1">
+                          <p className="font-black text-amber-300">Barème officiel sur 100 trophées :</p>
+                          <p>Arrivée avant l&apos;heure = 100 % • Tolérance = 80 % • Retard = malus proportionnel • Congés/missions approuvés = 0 pénalité.</p>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-white border border-slate-200 rounded-3xl p-3.5 space-y-2 shadow-xs">
+                      <span className="font-black text-xs text-slate-900 flex items-center gap-1.5">
+                        <Trophy className="w-4 h-4 text-amber-500" />
+                        <span>Top Ponctualité Équipe</span>
+                      </span>
+                      {(leaderboardItems.length > 0
+                        ? leaderboardItems.slice(0, 5)
+                        : [
+                            { rank: 1, full_name: currentEmp.full_name, score: 98 },
+                            { rank: 2, full_name: 'Koffi S.', score: 94 },
+                            { rank: 3, full_name: 'Aminata K.', score: 91 },
+                          ]
+                      ).map((row: any, i: number) => (
+                        <div
+                          key={row.employee_id || i}
+                          className="p-2.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between text-[11px]"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="font-black text-[#1D4ED8] w-5">#{row.rank || i + 1}</span>
+                            <span className="font-bold text-slate-800 truncate">{row.full_name}</span>
+                          </div>
+                          <span className="font-black text-emerald-700 shrink-0">{row.score} / 100</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* ONGLET 3 : PROFIL & SÉCURITÉ BIOMÉTRIQUE LIVE */}
               {activeTab === 'profil' && (
                 <div className="space-y-3 animate-fadeIn">
@@ -1340,12 +1431,13 @@ export default function MaquetteEmployePage() {
               )}
             </div>
 
-            {/* BARRE DE NAVIGATION FLOTTANTE BLEUE UNIE À 3 ONGLETS (POINTAGE • ACTIVITÉ • PROFIL) */}
+            {/* BARRE DE NAVIGATION FLOTTANTE BLEUE UNIE À 4 ONGLETS (POINTAGE • ACTIVITÉ • CLASSEMENT • PROFIL) */}
             <div className="px-3 pt-1.5 pb-2 bg-[#F8FAFC] shrink-0 z-30">
               <div className="bg-[#1D4ED8] border-2 border-[#60A5FA]/70 rounded-[26px] px-2 py-1.5 flex items-center justify-between gap-1 shadow-[0_10px_28px_rgba(29,78,216,0.35)]">
                 {([
                   { id: 'pointage', label: 'Pointage', Icon: Fingerprint, badge: 0 },
                   { id: 'activite', label: 'Activité', Icon: Activity, badge: 0 },
+                  { id: 'classement', label: 'Classement', Icon: Trophy, badge: 0 },
                   { id: 'profil', label: 'Profil', Icon: User, badge: 0 }
                 ] as const).map(({ id, label, Icon, badge }) => {
                   const isActive = activeTab === id;

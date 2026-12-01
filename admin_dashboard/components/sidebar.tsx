@@ -36,6 +36,7 @@ import {
   Trophy
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { resolveOrgPlan } from '@/lib/plans';
 
 const OP_ITEMS = [
   { href: '/dashboard', label: 'Supervision Cockpit', icon: PieChart },
@@ -50,6 +51,7 @@ const OP_ITEMS = [
 
 const SETTINGS_SUB_ITEMS = [
   { tab: 'general', label: 'Organisation & Métier', icon: Building2 },
+  { tab: 'abonnement', label: 'Abonnement & Quotas', icon: Sparkles },
   { tab: 'sites', label: 'Sites & Géofencing', icon: MapPin },
   { tab: 'plannings', label: 'Plannings & Horaires', icon: CalendarDays },
   { tab: 'securite', label: 'Sécurité Anti-Triche', icon: Shield },
@@ -186,33 +188,16 @@ export function Sidebar() {
   const [orgCode, setOrgCode] = useState('ORG-PRO');
   const [currentOrgId, setCurrentOrgId] = useState<string | null>(null);
   const [orgLogo, setOrgLogo] = useState<string | null>(null);
-  const [allOrgs, setAllOrgs] = useState<any[]>([]);
-  const [showOrgDropdown, setShowOrgDropdown] = useState(false);
+  const [planBadge, setPlanBadge] = useState<string>('');
   const [copiedCode, setCopiedCode] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [pendingJustifCount, setPendingJustifCount] = useState<number>(0);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Fermer le menu mobile lors d'un changement de page
   useEffect(() => {
     setIsMobileMenuOpen(false);
   }, [pathname]);
-
-  // Fermer le menu déroulant en cliquant à l'extérieur
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-        setShowOrgDropdown(false);
-      }
-    };
-    if (showOrgDropdown) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-    };
-  }, [showOrgDropdown]);
 
   // Charger les justifications réelles en attente depuis Supabase
   useEffect(() => {
@@ -281,61 +266,57 @@ export function Sidebar() {
   };
 
   useEffect(() => {
+    const getCookieVal = (name: string): string | null => {
+      if (typeof document === 'undefined') return null;
+      const m = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
+      return m ? decodeURIComponent(m[2]) : null;
+    };
+
+    const applyOrgToSidebar = (current: any) => {
+      setOrgName(current.name);
+      setOrgCode(current.org_code);
+      setCurrentOrgId(current.id);
+      setOrgLogo(current.security_config?.org_logo || null);
+      const { plan, maxEmployees } = resolveOrgPlan(current.security_config);
+      setPlanBadge(maxEmployees ? `${plan.name} • max ${maxEmployees}` : `${plan.name} • Illimité`);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('pointage_org_id', current.id);
+        localStorage.setItem('pointage_org_name', current.name);
+        localStorage.setItem('pointage_org_code', current.org_code);
+        localStorage.setItem('pointage_subscription_plan', plan.id);
+        localStorage.setItem('pointage_security_config', JSON.stringify(current.security_config || {}));
+        document.cookie = `pointage_active_org_id=${current.id}; path=/; max-age=86400; SameSite=Lax`;
+        document.cookie = `pointage_active_org_code=${encodeURIComponent(current.org_code)}; path=/; max-age=86400; SameSite=Lax`;
+      }
+    };
+
     const fetchOrg = async () => {
       try {
         const supabase = createClient();
-        const activeId = typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null;
-        const activeCode = typeof window !== 'undefined' ? localStorage.getItem('pointage_org_code') : null;
-        const localName = typeof window !== 'undefined' ? localStorage.getItem('pointage_org_name') : null;
+        const activeId =
+          (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null) ||
+          getCookieVal('pointage_active_org_id');
+        const activeCode =
+          (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_code') : null) ||
+          getCookieVal('pointage_active_org_code');
 
-        // Récupérer toutes les entreprises enregistrées
-        const { data: orgsList } = await supabase
+        if (!activeId && !activeCode) {
+          return;
+        }
+
+        let orgQuery = supabase
           .from('pointage_organizations')
-          .select('id, name, org_code, security_config, created_at')
-          .order('created_at', { ascending: false });
+          .select('id, name, org_code, security_config, created_at');
 
-        if (orgsList && orgsList.length > 0) {
-          setAllOrgs(orgsList);
+        if (activeId) {
+          orgQuery = orgQuery.eq('id', activeId);
+        } else if (activeCode) {
+          orgQuery = orgQuery.eq('org_code', activeCode);
+        }
 
-          const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-          const isOnboardingSuccess = urlParams?.get('onboarding') === 'success';
-
-          let current: any = null;
-
-          // Si on vient de créer une entreprise, prendre la toute dernière créée
-          if (isOnboardingSuccess) {
-            current = orgsList[0];
-          } else if (activeId) {
-            current = orgsList.find(o => o.id === activeId);
-          } else if (activeCode && activeCode !== 'ORG-8492' && activeCode !== 'ORG-PRO') {
-            current = orgsList.find(o => o.org_code === activeCode);
-          }
-
-          if (!current && localName && localName !== 'PointagePro') {
-            current = orgsList.find(o => o.name?.toLowerCase() === localName.toLowerCase());
-          }
-
-          if (!current) {
-            current = orgsList[0];
-          }
-
-          if (current) {
-            setOrgName(current.name);
-            setOrgCode(current.org_code);
-            setCurrentOrgId(current.id);
-            if (current.security_config?.org_logo) {
-              setOrgLogo(current.security_config.org_logo);
-            } else {
-              setOrgLogo(null);
-            }
-            if (typeof window !== 'undefined') {
-              localStorage.setItem('pointage_org_id', current.id);
-              localStorage.setItem('pointage_org_name', current.name);
-              localStorage.setItem('pointage_org_code', current.org_code);
-              document.cookie = `pointage_active_org_id=${current.id}; path=/; max-age=86400; SameSite=Lax`;
-              document.cookie = `pointage_active_org_code=${current.org_code}; path=/; max-age=86400; SameSite=Lax`;
-            }
-          }
+        const { data: current } = await orgQuery.maybeSingle();
+        if (current) {
+          applyOrgToSidebar(current);
         }
       } catch (e) {
         console.warn('Sidebar fetch org error:', e);
@@ -343,43 +324,28 @@ export function Sidebar() {
     };
     fetchOrg();
 
-    // Écouteur de mise à jour instantanée du logo/nom/code depuis les Paramètres
     const handleOrgUpdate = () => {
       if (typeof window !== 'undefined') {
         const localLogo = localStorage.getItem('pointage_org_logo');
-        if (localLogo !== null) setOrgLogo(localLogo);
+        if (localLogo !== null) setOrgLogo(localLogo || null);
         const localName = localStorage.getItem('pointage_org_name');
         if (localName) setOrgName(localName);
         const localCode = localStorage.getItem('pointage_org_code');
         if (localCode) setOrgCode(localCode);
         const localId = localStorage.getItem('pointage_org_id');
         if (localId) setCurrentOrgId(localId);
+        try {
+          const rawSc = localStorage.getItem('pointage_security_config');
+          if (rawSc) {
+            const { plan, maxEmployees } = resolveOrgPlan(JSON.parse(rawSc));
+            setPlanBadge(maxEmployees ? `${plan.name} • max ${maxEmployees}` : `${plan.name} • Illimité`);
+          }
+        } catch {}
       }
     };
     window.addEventListener('pointage_org_updated', handleOrgUpdate);
     return () => window.removeEventListener('pointage_org_updated', handleOrgUpdate);
   }, []);
-
-  const handleSwitchOrg = (targetOrg: any) => {
-    setOrgName(targetOrg.name);
-    setOrgCode(targetOrg.org_code);
-    setCurrentOrgId(targetOrg.id);
-    if (targetOrg.security_config?.org_logo) {
-      setOrgLogo(targetOrg.security_config.org_logo);
-    } else {
-      setOrgLogo(null);
-    }
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('pointage_org_id', targetOrg.id);
-      localStorage.setItem('pointage_org_name', targetOrg.name);
-      localStorage.setItem('pointage_org_code', targetOrg.org_code);
-      document.cookie = `pointage_active_org_id=${targetOrg.id}; path=/; max-age=86400; SameSite=Lax`;
-      document.cookie = `pointage_active_org_code=${targetOrg.org_code}; path=/; max-age=86400; SameSite=Lax`;
-      window.dispatchEvent(new Event('pointage_org_updated'));
-    }
-    setShowOrgDropdown(false);
-    window.location.reload();
-  };
 
   const handleCopyCode = (e?: React.MouseEvent) => {
     if (e) {
@@ -395,6 +361,17 @@ export function Sidebar() {
     document.cookie = 'pointage_manager_session=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
     document.cookie = 'pointage_active_org_id=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
     document.cookie = 'pointage_active_org_code=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('pointage_org_id');
+      localStorage.removeItem('pointage_org_name');
+      localStorage.removeItem('pointage_org_code');
+      localStorage.removeItem('pointage_org_logo');
+      localStorage.removeItem('pointage_manager_name');
+      localStorage.removeItem('pointage_manager_email');
+      localStorage.removeItem('pointage_manager_phone');
+      localStorage.removeItem('pointage_security_config');
+      localStorage.removeItem('pointage_subscription_plan');
+    }
     try {
       const supabase = createClient();
       await supabase.auth.signOut();
@@ -494,21 +471,32 @@ export function Sidebar() {
 
             {/* Code Établissement Canonique */}
             {!isCollapsed ? (
-              <div className="mt-3 bg-slate-800/80 rounded-2xl p-2.5 flex items-center justify-between border border-slate-700/60">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Code :</span>
-                  <span className="font-mono text-xs font-black text-amber-400 tracking-wider truncate">
-                    {orgCode}
-                  </span>
+              <div className="mt-3 space-y-2">
+                <div className="bg-slate-800/80 rounded-2xl p-2.5 flex items-center justify-between border border-slate-700/60">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Code :</span>
+                    <span className="font-mono text-xs font-black text-amber-400 tracking-wider truncate">
+                      {orgCode}
+                    </span>
+                  </div>
+                  <button
+                    onClick={handleCopyCode}
+                    className="text-[10px] bg-slate-700 hover:bg-slate-600 text-slate-200 px-2.5 py-1 rounded-lg flex items-center gap-1 transition shrink-0 cursor-pointer"
+                    title="Copier le code établissement d'enrôlement"
+                  >
+                    {copiedCode ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedCode ? 'Copié' : 'Copier'}</span>
+                  </button>
                 </div>
-                <button
-                  onClick={handleCopyCode}
-                  className="text-[10px] bg-slate-700 hover:bg-slate-600 text-slate-200 px-2.5 py-1 rounded-lg flex items-center gap-1 transition shrink-0 cursor-pointer"
-                  title="Copier le code établissement d'enrôlement"
-                >
-                  {copiedCode ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                  <span>{copiedCode ? 'Copié' : 'Copier'}</span>
-                </button>
+                {planBadge && (
+                  <Link
+                    href="/parametres?tab=abonnement"
+                    className="block w-full text-center px-2.5 py-1.5 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 border border-blue-400/30 text-[10px] font-extrabold text-sky-300 transition truncate"
+                    title="Voir ou modifier votre forfait d'effectif"
+                  >
+                    {planBadge} &rarr;
+                  </Link>
+                )}
               </div>
             ) : (
               <button

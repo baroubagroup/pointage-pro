@@ -437,6 +437,35 @@ class OfflineSyncService {
         throw Exception("Veuillez saisir votre Nom & Prénoms pour rejoindre $orgName.");
       }
 
+      // Vérifier le quota du forfait actif avant auto-enrôlement
+      int? planLimit;
+      final rawMax = secCfg['max_employees'];
+      if (rawMax is num && rawMax.toInt() > 0) {
+        planLimit = rawMax.toInt();
+      } else if (secCfg['subscription_plan'] == 'starter' || secCfg['employee_range'] == '1-5') {
+        planLimit = 5;
+      } else if (secCfg['subscription_plan'] == 'croissance' || secCfg['employee_range'] == '6-15') {
+        planLimit = 15;
+      }
+      if (planLimit != null) {
+        try {
+          final countResp = await http
+              .get(
+                Uri.parse("$_supabaseUrl/rest/v1/pointage_employees?org_id=eq.$orgId&is_active=eq.true&select=id"),
+                headers: _headers,
+              )
+              .timeout(const Duration(seconds: 6));
+          if (countResp.statusCode == 200) {
+            final currentActive = (jsonDecode(countResp.body) as List<dynamic>).length;
+            if (currentActive >= planLimit) {
+              throw Exception("Effectif maximum atteint pour le forfait de $orgName ($currentActive/$planLimit). Contactez la direction.");
+            }
+          }
+        } catch (e) {
+          if (e.toString().contains("Effectif maximum atteint")) rethrow;
+        }
+      }
+
       // Mode MODERATE (approbation manuelle) ou OPEN (salons/événements)
       final bool isOpen = admissionPolicy == 'OPEN';
       final nowMs = DateTime.now().millisecondsSinceEpoch;

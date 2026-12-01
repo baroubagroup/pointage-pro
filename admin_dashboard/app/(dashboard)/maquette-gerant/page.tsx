@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { RealQrCode } from '@/components/real-qr-code';
+import { checkEmployeeQuota } from '@/lib/plans';
 import { WatilloLogo } from '@/components/watillo-logo';
 import { downloadQrCodePng, downloadA4EnrollmentPosterPdf } from '@/lib/qr-poster-export';
 import * as XLSX from 'xlsx';
@@ -2142,7 +2143,7 @@ export default function MaquetteGerantPage() {
   };
 
   const handleCopyFlashInvite = () => {
-    const text = `Bonjour l'équipe ${orgName} !\n\nRejoignez notre espace PointagePro sur votre téléphone :\n1️⃣ Ouvrez : ${flashJoinUrl}\n2️⃣ Code Entreprise : ${orgCode}\n\nÀ tout de suite sur site !`;
+    const text = `Bonjour l'équipe ${orgName} !\n\nRejoignez notre espace Watillo sur votre téléphone :\n1️⃣ Ouvrez : ${flashJoinUrl}\n2️⃣ Code Entreprise : ${orgCode}\n\nÀ tout de suite sur site !`;
     if (typeof window !== 'undefined') {
       navigator.clipboard.writeText(text);
     }
@@ -2272,10 +2273,26 @@ export default function MaquetteGerantPage() {
 
   const executeMobileBatchImport = async () => {
     if (massValidRows.length === 0) return;
+    const supabase = createClient();
+    const targetOrgId = orgId || (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') || '' : '');
+    if (!targetOrgId) {
+      triggerToast('Organisation active introuvable.');
+      return;
+    }
+
+    const [{ data: freshOrg }, { count: activeCount }] = await Promise.all([
+      supabase.from('pointage_organizations').select('security_config').eq('id', targetOrgId).maybeSingle(),
+      supabase.from('pointage_employees').select('id', { count: 'exact', head: true }).eq('org_id', targetOrgId).eq('is_active', true),
+    ]);
+    const quota = checkEmployeeQuota(freshOrg?.security_config || orgSecurityConfigRaw, activeCount ?? dbEmployees.length, massValidRows.length);
+    if (!quota.allowed) {
+      triggerToast(quota.reason || 'Quota maximum atteint pour ce forfait.');
+      setMassStep('preview');
+      return;
+    }
+
     setMassStep('importing');
     setMassImportProgress(0);
-    const supabase = createClient();
-    const targetOrgId = orgId || '53055b65-de5a-40af-9f1c-d27bd83e7c68';
     const siteId = massSiteId || activeEstablishment?.id || null;
     const schedId = massScheduleId || dbSchedules[0]?.id || null;
     const createdSummary: any[] = [];

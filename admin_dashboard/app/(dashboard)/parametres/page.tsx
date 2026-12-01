@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Header } from '@/components/header';
 import { createClient } from '@/lib/supabase/client';
+import { PLANS_LIST, resolveOrgPlan, SHARED_PLATFORM_FEATURES, type PlanId } from '@/lib/plans';
 import { RealQrCode } from '@/components/real-qr-code';
 import { downloadQrCodePng, downloadA4EnrollmentPosterPdf } from '@/lib/qr-poster-export';
 import * as XLSX from 'xlsx';
@@ -72,7 +73,7 @@ import {
 } from 'lucide-react';
 
 // ==================== INTERFACES ====================
-type SettingsTab = 'general' | 'sites' | 'plannings' | 'securite';
+type SettingsTab = 'general' | 'abonnement' | 'sites' | 'plannings' | 'securite';
 
 interface HolidayExemption {
   id: string;
@@ -145,6 +146,11 @@ interface SecurityConfig {
   holidays?: HolidayExemption[];
   last_code_regenerated_at?: string;
   schedule_day_overrides?: Record<string, Record<number, ScheduleDayOverride>>;
+  subscription_plan?: PlanId;
+  employee_range?: '1-5' | '6-15' | '16+';
+  max_employees?: number | null;
+  trial_active?: boolean;
+  trial_ends_at?: string;
 }
 
 // Générateur canonique de code d'organisation anti-collision et anti-devinette
@@ -304,7 +310,7 @@ function ParametresContent() {
 
   // Synchronisation automatique et immédiate quand l'utilisateur clique dans la sidebar
   useEffect(() => {
-    if (tabFromUrl && ['general', 'sites', 'plannings', 'securite'].includes(tabFromUrl)) {
+    if (tabFromUrl && ['general', 'abonnement', 'sites', 'plannings', 'securite'].includes(tabFromUrl)) {
       setActiveTab(tabFromUrl);
     }
   }, [tabFromUrl]);
@@ -331,6 +337,9 @@ function ParametresContent() {
   const [currency, setCurrency] = useState('FCFA (XOF)');
   const [supportContact, setSupportContact] = useState('+225 07 00 00 00 00');
   const [securityConfig, setSecurityConfig] = useState<SecurityConfig>(DEFAULT_SECURITY_CONFIG);
+  const [activeEmployeesCount, setActiveEmployeesCount] = useState<number>(0);
+  const [updatingPlanId, setUpdatingPlanId] = useState<PlanId | null>(null);
+  const [planErrorMsg, setPlanErrorMsg] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -362,7 +371,7 @@ function ParametresContent() {
   // Helper copie message WhatsApp officiel avec lien d'enrôlement direct
   const handleCopyWhatsAppMessage = () => {
     const terminology = sectorProfile === 'SCHOOL' ? 'élèves / parents d\'élèves' : 'collaborateurs / agents';
-    const text = `📢 *PointagePro - Guide de Connexion Officiel*\n🏛️ *${orgName}*\n\nBonjour chers ${terminology},\nPour valider vos présences et pointages certifiés directement depuis votre smartphone :\n\n🔗 *Lien Direct d'Enrôlement Mobile :*\n${liveJoinUrl}\n\nOu suivez ces 3 étapes simples :\n1️⃣ Ouvrez l'application *PointagePro* (ou cliquez sur le lien ci-dessus).\n2️⃣ Saisissez votre Code Établissement Officiel : *${orgCode}*\n3️⃣ Renseignez votre Matricule personnel et activez votre sécurité locale (Empreinte / FaceID).\n\n🔒 Pointages certifiés par satellite WGS84 et réseau certifié.\n📞 Assistance & Support : ${supportContact}`;
+    const text = `📢 *Watillo - Guide de Connexion Officiel*\n🏛️ *${orgName}*\n\nBonjour chers ${terminology},\nPour valider vos présences et pointages certifiés directement depuis votre smartphone :\n\n🔗 *Lien Direct d'Enrôlement Mobile :*\n${liveJoinUrl}\n\nOu suivez ces 3 étapes simples :\n1️⃣ Ouvrez l'application *Watillo* (ou cliquez sur le lien ci-dessus).\n2️⃣ Saisissez votre Code Établissement Officiel : *${orgCode}*\n3️⃣ Renseignez votre Matricule personnel et activez votre sécurité locale (Empreinte / FaceID).\n\n🔒 Pointages certifiés par satellite WGS84 et réseau certifié.\n📞 Assistance & Support : ${supportContact}`;
     navigator.clipboard.writeText(text);
     setCopiedWhatsApp(true);
     setTimeout(() => setCopiedWhatsApp(false), 2500);
@@ -509,17 +518,19 @@ function ParametresContent() {
         const activeOrgId = typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null;
         const activeOrgCode = typeof window !== 'undefined' ? localStorage.getItem('pointage_org_code') : null;
 
-        // 1. Org settings isolés pour cette entreprise
+        if (!activeOrgId && !activeOrgCode) {
+          return;
+        }
+
+        // 1. Org settings strictement isolés pour cette entreprise
         let orgQuery = supabase.from('pointage_organizations').select('*');
         if (activeOrgId) {
           orgQuery = orgQuery.eq('id', activeOrgId);
-        } else if (activeOrgCode && activeOrgCode !== 'ORG-8492') {
+        } else if (activeOrgCode) {
           orgQuery = orgQuery.eq('org_code', activeOrgCode);
-        } else {
-          orgQuery = orgQuery.order('created_at', { ascending: false }).limit(1);
         }
 
-        const { data: orgData } = await orgQuery.single();
+        const { data: orgData } = await orgQuery.maybeSingle();
 
         let resolvedOrgId = activeOrgId || currentOrgId;
         if (orgData) {
@@ -596,11 +607,13 @@ function ParametresContent() {
 
         let empEstabsQuery = supabase
           .from('pointage_employees')
-          .select('default_establishment_id');
+          .select('default_establishment_id')
+          .eq('is_active', true);
         if (resolvedOrgId) {
           empEstabsQuery = empEstabsQuery.eq('org_id', resolvedOrgId);
         }
         const { data: empEstabs } = await empEstabsQuery;
+        setActiveEmployeesCount(empEstabs?.length || 0);
 
         const estabCountMap: Record<string, number> = {};
         empEstabs?.forEach((emp: any) => {
@@ -907,6 +920,72 @@ function ParametresContent() {
       setTimeout(() => setSaved(false), 3500);
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Changement / Évolution de forfait d'effectif (Starter / Croissance / Illimité)
+  const handleChangeSubscriptionPlan = async (targetPlanId: PlanId) => {
+    setPlanErrorMsg(null);
+    const targetPlan = PLANS_LIST.find((p) => p.id === targetPlanId);
+    if (!targetPlan) return;
+
+    if (targetPlan.maxEmployees !== null && activeEmployeesCount > targetPlan.maxEmployees) {
+      setPlanErrorMsg(
+        `Impossible de repasser sur le ${targetPlan.name} (max ${targetPlan.maxEmployees} collaborateurs) : vous avez actuellement ${activeEmployeesCount} collaborateurs actifs. Désactivez ou archivez le surplus dans Personnel d'abord.`
+      );
+      return;
+    }
+
+    setUpdatingPlanId(targetPlanId);
+    const updatedConfig: SecurityConfig = {
+      ...securityConfig,
+      subscription_plan: targetPlan.id,
+      employee_range: targetPlan.range,
+      max_employees: targetPlan.maxEmployees,
+    };
+
+    try {
+      const supabase = createClient();
+      const { error: upErr } = await supabase
+        .from('pointage_organizations')
+        .update({ security_config: updatedConfig })
+        .eq('id', currentOrgId);
+      if (upErr) throw upErr;
+
+      setSecurityConfig(updatedConfig);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('pointage_subscription_plan', targetPlan.id);
+        localStorage.setItem('pointage_security_config', JSON.stringify(updatedConfig));
+        window.dispatchEvent(new Event('pointage_org_updated'));
+      }
+
+      fetch('/api/audit/log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          org_id: currentOrgId,
+          org_code: orgCode,
+          event_type: 'SUBSCRIPTION_PLAN_CHANGED',
+          severity: 'INFO',
+          actor_name: 'Dirigeant',
+          details: {
+            plan: targetPlan.id,
+            max_employees: targetPlan.maxEmployees,
+            active_employees_count: activeEmployeesCount,
+          },
+        }),
+      }).catch(() => {});
+
+      setToastMsg(
+        `✓ Forfait mis à jour : ${targetPlan.name} (${
+          targetPlan.maxEmployees ? `max ${targetPlan.maxEmployees} collaborateurs` : 'effectif illimité'
+        }) !`
+      );
+      setTimeout(() => setToastMsg(null), 4000);
+    } catch (err: any) {
+      setPlanErrorMsg(err?.message || 'Erreur lors de la mise à jour du forfait.');
+    } finally {
+      setUpdatingPlanId(null);
     }
   };
 
@@ -1457,6 +1536,18 @@ function ParametresContent() {
           >
             <Building2 className="w-4 h-4" />
             <span>Organisation & Métier</span>
+          </button>
+
+          <button
+            onClick={() => handleTabChange('abonnement')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-xs font-bold transition flex-1 sm:flex-none justify-center cursor-pointer ${
+              activeTab === 'abonnement'
+                ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/20'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>Abonnement &amp; Quotas</span>
           </button>
 
           <button
@@ -2141,6 +2232,133 @@ function ParametresContent() {
           </div>
         </form>
       )}
+
+      {/* ==================== ONGLET 1B : ABONNEMENT & QUOTAS D'EFFECTIF ==================== */}
+      {activeTab === 'abonnement' && (() => {
+        const resolved = resolveOrgPlan(securityConfig);
+        const currentLimit = resolved.maxEmployees;
+        const pct = currentLimit ? Math.min(100, Math.round((activeEmployeesCount / currentLimit) * 100)) : 25;
+        return (
+          <div className="space-y-6 animate-fadeIn">
+            <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/80 shadow-xs space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-[#1D4ED8] bg-blue-50 border border-blue-200 px-3 py-1 rounded-full">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{resolved.plan.name} actif</span>
+                  </span>
+                  <h3 className="text-xl font-black text-slate-900 mt-2">
+                    Gestion du forfait &amp; quota de collaborateurs
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Les 3 packs incluent 100 % des fonctionnalités (Face ID MLK_GEO_V2, GPS, Wi-Fi, Classement VIP, SHA-256). Seul le nombre maximum de collaborateurs actifs évolue.
+                  </p>
+                </div>
+                <div className="p-4 rounded-2xl bg-[#F4F7FD] border border-blue-200 text-right shrink-0">
+                  <span className="text-[11px] font-bold text-slate-500 block">Effectif actuel</span>
+                  <span className="text-2xl font-black text-[#1D4ED8]">
+                    {activeEmployeesCount}{' '}
+                    <span className="text-sm font-bold text-slate-500">
+                      / {currentLimit === null ? 'Illimité' : currentLimit}
+                    </span>
+                  </span>
+                </div>
+              </div>
+
+              {currentLimit !== null && (
+                <div className="space-y-1.5">
+                  <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        activeEmployeesCount >= currentLimit ? 'bg-rose-500' : 'bg-[#1D4ED8]'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-500 font-semibold">
+                    {activeEmployeesCount >= currentLimit
+                      ? 'Plafond atteint : passez au pack supérieur ci-dessous pour débloquer de nouveaux enrôlements.'
+                      : `Il vous reste ${currentLimit - activeEmployeesCount} place(s) disponible(s) sur votre ${resolved.plan.name}.`}
+                  </p>
+                </div>
+              )}
+
+              {planErrorMsg && (
+                <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">
+                  {planErrorMsg}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+                {PLANS_LIST.map((p) => {
+                  const isCurrent = resolved.plan.id === p.id;
+                  const cannotDowngrade = p.maxEmployees !== null && activeEmployeesCount > p.maxEmployees;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`p-5 rounded-2xl border-2 flex flex-col justify-between space-y-4 transition ${
+                        isCurrent
+                          ? 'bg-blue-50/70 border-[#1D4ED8] shadow-sm'
+                          : 'bg-[#F8FAFC] border-slate-200'
+                      }`}
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-black text-sm text-slate-900">{p.name}</span>
+                          {isCurrent && (
+                            <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-[#1D4ED8] text-white">
+                              Actuel
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-2xl font-black text-[#1D4ED8]">
+                          {p.priceFcfa.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} FCFA
+                          <span className="text-xs font-bold text-slate-500"> / mois</span>
+                        </p>
+                        <p className="text-xs font-extrabold text-slate-800">{p.headline}</p>
+                        <p className="text-[11px] text-slate-500">{p.subtitle}</p>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isCurrent || updatingPlanId !== null || cannotDowngrade}
+                        onClick={() => handleChangeSubscriptionPlan(p.id)}
+                        className={`w-full py-2.5 px-4 rounded-xl text-xs font-black transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                          isCurrent
+                            ? 'bg-slate-200 text-slate-600'
+                            : 'bg-[#1D4ED8] hover:bg-blue-700 text-white shadow-sm'
+                        }`}
+                      >
+                        {isCurrent
+                          ? 'Forfait en cours'
+                          : updatingPlanId === p.id
+                            ? 'Mise à jour...'
+                            : cannotDowngrade
+                              ? `Indisponible (${activeEmployeesCount} > ${p.maxEmployees})`
+                              : `Activer ${p.name}`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#F4F7FD] border border-slate-200 space-y-2">
+                <span className="text-xs font-extrabold text-slate-900 block">
+                  Toutes fonctionnalités incluses à 100 % sur les 3 packs :
+                </span>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-[11px] text-slate-600">
+                  {SHARED_PLATFORM_FEATURES.map((f) => (
+                    <div key={f} className="flex items-start gap-1.5">
+                      <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                      <span>{f}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ==================== ONGLET 2 : SITES & GÉOFENCING SATELLITE ==================== */}
       {activeTab === 'sites' && (
