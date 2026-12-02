@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updated_at": "2026-12-02T14:30:00Z",
+  "updated_at": "2026-12-02T20:00:00Z",
   "supabase_url": "https://ylrnxuphtaoazlhlmnsd.supabase.co",
   "supabase_anon_key": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlscm54dXBodGFvYXpsaGxtbnNkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYzMDc3NDgsImV4cCI6MjEwMTg4Mzc0OH0._F9Kr-vgD_nahWhVfYJDhP8xRhDw_HyukIHWw5yOC8g",
   "api_base_url": "https://watillo-pro.vercel.app",
@@ -13,26 +13,26 @@
   "app": {
     "name": "Watillo (Application Collaborateur)",
     "package": "com.barouba.pointage_mobile",
-    "currentVersion": "1.2.5",
-    "versionCode": 17,
-    "minSupportedVersion": "1.2.5",
+    "currentVersion": "1.2.6",
+    "versionCode": 18,
+    "minSupportedVersion": "1.2.6",
     "isUpdateRequired": true,
     "releaseDate": "2026-12-02",
     "apkDownloadUrl": "https://watillo-pro.vercel.app/api/app/download?app=employe",
     "apkDirectUrl": "https://watillo-pro.vercel.app/apk/watillo-employe.apk",
     "changelog": [
-      "Support Multi-Entreprises complet avec sélecteur instantané et isolation par organisation",
-      "Jetons d'activation cryptographiques WTL-XXXX-XXXX-XXXX haute sécurité (correspondance exacte)",
-      "Onglet Activité 100 % connecté aux données réelles + navigation de période fonctionnelle",
-      "Cartes de Ponctualité VIP texturées carbone/métal & icônes vectorielles SVG haute netteté"
+      "Moteur biométrique facial MLK_GEO_V3 (39 descripteurs canoniques + vivacité anti-photo)",
+      "Vérification faciale directe obligatoire à la 1ère ouverture et à chaque pointage",
+      "Animation de démarrage Sceau Impulsion Prestige (#4 + #5) immédiate sans écran statique",
+      "Ouverture directe du téléchargement APK depuis la notification de mise à jour"
     ]
   },
   "managerApp": {
     "name": "Watillo Gérant (Application Dirigeant)",
     "package": "com.barouba.watillo_gerant",
-    "currentVersion": "1.2.3",
-    "versionCode": 6,
-    "minSupportedVersion": "1.2.3",
+    "currentVersion": "1.2.4",
+    "versionCode": 7,
+    "minSupportedVersion": "1.2.4",
     "releaseDate": "2026-12-02",
     "apkDownloadUrl": "https://watillo-pro.vercel.app/api/app/download?app=gerant",
     "apkDirectUrl": "https://watillo-pro.vercel.app/apk/watillo-gerant.apk"

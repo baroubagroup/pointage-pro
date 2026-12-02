@@ -177,7 +177,7 @@ function LoginContent() {
           <div className="space-y-8 relative z-10">
             <Link href="/" className="inline-flex items-center gap-3 group">
               <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 backdrop-blur-md flex items-center justify-center shadow-sm group-hover:scale-105 transition">
-                <WatilloLogo className="w-7 h-7" color="#FFFFFF" accentColor="#10B981" />
+                <WatilloLogo className="w-7 h-7" color="#FFFFFF" accentColor="#10B981" animated />
               </div>
               <div>
                 <span className="font-black text-lg tracking-tight text-white flex items-center gap-2">

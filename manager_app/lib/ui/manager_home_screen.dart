@@ -465,6 +465,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
   Future<void> _openSecurityDrawer() async {
     final sc = _secConfig;
     bool reqBio = sc['require_biometrics'] != false;
+    bool reqFaceOnPunch = sc['require_face_on_punch'] != false;
     bool blockMock = sc['hard_block_mock_gps'] != false;
     bool devBind = sc['require_device_binding'] != false;
     bool wifiReq = sc['require_wifi_bssid'] == true;
@@ -501,6 +502,13 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                 onChanged: (v) => setSheet(() => reqBio = v),
               ),
               SwitchListTile(
+                title: const Text('Scan Visage (Face ID) obligatoire au pointage', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                subtitle: const Text('Prouve la présence physique réelle en comparant le visage au profil', style: TextStyle(fontSize: 11)),
+                value: reqFaceOnPunch,
+                activeThumbColor: const Color(0xFF1D4ED8),
+                onChanged: (v) => setSheet(() => reqFaceOnPunch = v),
+              ),
+              SwitchListTile(
                 title: const Text('Bouclier Anti-Fraude GPS 6 Couches', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
                 subtitle: const Text(
                   'Bloque Fake GPS, apps spoofer, Root/Magisk/Frida, émulateurs et divergence GNSS/Réseau',
@@ -535,6 +543,7 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
                           securityConfig: {
                             ...sc,
                             'require_biometrics': reqBio,
+                            'require_face_on_punch': reqFaceOnPunch,
                             'hard_block_mock_gps': blockMock,
                             'require_device_binding': devBind,
                             'require_wifi_bssid': wifiReq,

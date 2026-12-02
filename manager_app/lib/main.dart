@@ -5,27 +5,34 @@ import 'services/manager_push_service.dart';
 import 'services/manager_reminder_service.dart';
 import 'ui/manager_home_screen.dart';
 import 'ui/manager_login_screen.dart';
+import 'ui/watillo_splash_screen.dart';
 
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // Lance instantanément l'animation « Sceau Impulsion Prestige » pendant que SQLite/FCM démarrent en arrière-plan.
+  runApp(const WatilloGerantApp());
+}
+
+Future<Widget> _bootstrapManagerApp() async {
   await initializeDateFormatting('fr_FR', null);
 
   final api = ManagerApiService();
   await api.initialize();
-  await ManagerReminderService().initialize();
-  await ManagerPushService().initialize();
+  await Future.wait([
+    ManagerReminderService().initialize().catchError((_) {}),
+    ManagerPushService().initialize().catchError((_) {}),
+  ]);
+
   final session = await api.getStoredSession();
   if (session != null) {
     ManagerPushService().syncManagerSubscription(session.orgId);
+    return ManagerHomeScreen(session: session);
   }
-
-  runApp(WatilloGerantApp(initialSession: session));
+  return const ManagerLoginScreen();
 }
 
 class WatilloGerantApp extends StatelessWidget {
-  final ManagerSession? initialSession;
-
-  const WatilloGerantApp({super.key, this.initialSession});
+  const WatilloGerantApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -41,9 +48,10 @@ class WatilloGerantApp extends StatelessWidget {
         useMaterial3: true,
         fontFamily: 'Roboto',
       ),
-      home: initialSession != null
-          ? ManagerHomeScreen(session: initialSession!)
-          : const ManagerLoginScreen(),
+      home: WatilloSplashScreen(
+        resolveNextScreen: _bootstrapManagerApp,
+        nextScreen: const ManagerLoginScreen(),
+      ),
     );
   }
 }

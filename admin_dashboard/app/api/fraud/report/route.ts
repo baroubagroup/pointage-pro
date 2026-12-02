@@ -15,6 +15,7 @@ const RISK_POINTS: Record<string, { points: number; label: string }> = {
   TELEPORT_SPEED_ANOMALY: { points: 65, label: 'Téléportation GPS impossible détectée' },
   MULTI_ACCOUNT_DEVICE_ATTEMPT: { points: 50, label: 'Tentative multi-comptes sur téléphone verrouillé' },
   FACE_DUPLICATE_ATTEMPT: { points: 55, label: 'Tentative d\'enrôlement d\'un visage déjà lié à un autre compte' },
+  FACE_MISMATCH_PUNCH: { points: 55, label: 'Échec vérification faciale directe au pointage (suspicion usurpation)' },
   FACE_MISMATCH_ASSISTED: { points: 35, label: 'Échec vérification Face ID (assistance collègue)' },
   LATE_CHECKOUT_SUSPICION: { points: 35, label: 'Départ anormalement tardif (> +30 min après fin prévue)' },
   OUT_OF_GEOFENCE_ATTEMPT: { points: 20, label: 'Tentative de pointage hors périmètre GPS' },

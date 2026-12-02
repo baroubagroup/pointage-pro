@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'offline_sync_service.dart';
 
@@ -44,8 +45,8 @@ class UpdateService {
   factory UpdateService() => _instance;
   UpdateService._internal();
 
-  static const String currentAppVersion = "1.2.5";
-  static const int currentVersionCode = 17;
+  static const String currentAppVersion = "1.2.6";
+  static const int currentVersionCode = 18;
 
   // URL du serveur Next.js + Bootstrap GitHub universel (joignable même hors Wi-Fi local)
   static const String defaultUpdateServerUrl = "http://192.168.11.106:3000/api/app/version";
@@ -297,8 +298,17 @@ class UpdateService {
                 width: double.infinity,
                 height: 52,
                 child: ElevatedButton.icon(
-                  onPressed: () {
+                  onPressed: () async {
                     Navigator.pop(ctx);
+                    const channel = MethodChannel('com.barouba.watillo/feedback');
+                    try {
+                      await channel.invokeMethod('openExternalUrl', {'url': info.apkDirectUrl});
+                    } catch (_) {
+                      try {
+                        await channel.invokeMethod('openExternalUrl', {'url': info.apkDownloadUrl});
+                      } catch (_) {}
+                    }
+                    if (!context.mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Row(
@@ -311,7 +321,7 @@ class UpdateService {
                             const SizedBox(width: 12),
                             Expanded(
                               child: Text(
-                                "Téléchargement de l'APK v${info.latestVersion} depuis ${info.apkDownloadUrl}...",
+                                "Ouverture du téléchargement APK v${info.latestVersion}...",
                                 style: const TextStyle(fontSize: 12),
                               ),
                             ),

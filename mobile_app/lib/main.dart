@@ -6,32 +6,38 @@ import 'services/push_notification_service.dart';
 import 'services/smart_reminder_service.dart';
 import 'ui/enrollment_screen.dart';
 import 'ui/main_navigation_screen.dart';
+import 'ui/watillo_splash_screen.dart';
 
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // Lancement immédiat de l'interface animée pendant que l'initialisation SQLite/FCM s'exécute en parallèle.
+  runApp(const PointageApp());
+}
+
+Future<Widget> _bootstrapEmployeeApp() async {
   await initializeDateFormatting('fr_FR', null);
 
-  // Initialisation du service de synchronisation, push FCM et rappels locaux intelligents
   final syncService = OfflineSyncService();
   await syncService.initialize();
+
   final pushService = PushNotificationService();
-  await pushService.initialize();
   final reminderService = SmartReminderService();
-  await reminderService.initialize();
+  await Future.wait([
+    pushService.initialize().catchError((_) {}),
+    reminderService.initialize().catchError((_) {}),
+  ]);
 
   final EmployeeSession? activeSession = await syncService.getStoredEmployeeSession();
   if (activeSession != null) {
     pushService.syncOrganizationSubscription(activeSession.orgId, employeeId: activeSession.id);
     reminderService.scheduleForSession(activeSession);
+    return MainNavigationScreen(session: activeSession);
   }
-
-  runApp(PointageApp(initialSession: activeSession));
+  return const EnrollmentScreen();
 }
 
 class PointageApp extends StatelessWidget {
-  final EmployeeSession? initialSession;
-
-  const PointageApp({super.key, this.initialSession});
+  const PointageApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -47,10 +53,11 @@ class PointageApp extends StatelessWidget {
         useMaterial3: true,
         fontFamily: 'Roboto',
       ),
-      // Si l'employé est déjà activé sur ce téléphone, on l'amène directement sur son espace de pointage !
-      home: initialSession != null
-          ? MainNavigationScreen(session: initialSession!)
-          : const EnrollmentScreen(),
+      // Sceau Impulsion Prestige (#4 + #5) immédiat puis redirection vers l'espace pointage ou enrôlement
+      home: WatilloSplashScreen(
+        resolveNextScreen: _bootstrapEmployeeApp,
+        nextScreen: const EnrollmentScreen(),
+      ),
     );
   }
 }

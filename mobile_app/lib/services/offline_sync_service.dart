@@ -1057,6 +1057,7 @@ class OfflineSyncService {
     }
     return {
       "require_biometrics": true,
+      "require_face_on_punch": true,
       "require_wifi_bssid": false,
       "hard_block_mock_gps": true,
       "require_device_binding": true,
@@ -1297,24 +1298,41 @@ class OfflineSyncService {
     String? orgId,
     String? orgCode,
     String? employeeName,
+    bool allowInitialMigration = false,
   }) async {
     if (!newVector.startsWith(FaceRecognitionService.vectorPrefix)) {
       return {
         "success": false,
-        "message": "Format biométrique MLK_GEO_V2 requis. Veuillez reprendre votre selfie."
+        "message": "Format biométrique MLK_GEO_V3 requis. Veuillez reprendre votre scan facial."
       };
     }
-    if (currentUpdateCount >= 2) {
+
+    final memberships = await getEmployeeMemberships();
+    EmployeeSession? matchedMembership;
+    for (final m in memberships) {
+      if (m.id == employeeId) {
+        matchedMembership = m;
+        break;
+      }
+    }
+    final existingVec = matchedMembership?.faceEmbeddingVector ?? '';
+    final bool isUpgradeOrFirstV3 =
+        allowInitialMigration || !existingVec.startsWith(FaceRecognitionService.vectorPrefix);
+
+    if (currentUpdateCount >= 2 && !isUpgradeOrFirstV3) {
       return {
         "success": false,
         "message": "Quota d'enrôlement facial atteint (2/2). Toute modification nécessite l'approbation du Responsable RH."
       };
     }
+    final int nextUpdateCount = isUpgradeOrFirstV3
+        ? (currentUpdateCount <= 0 ? 1 : currentUpdateCount)
+        : (currentUpdateCount + 1);
 
     try {
       final session = await getStoredEmployeeSession();
       final effectiveOrgId = (orgId != null && orgId.isNotEmpty) ? orgId : session?.orgId;
-      // Anti-doublon inter-comptes strict (>= 90%) : un visage déjà enregistré ne peut pas être utilisé sur un autre compte
+      // Anti-doublon inter-comptes strict (>= 86% V3) : un visage déjà enregistré ne peut pas être utilisé sur un autre compte
       final colleagues = await getColleaguesList(employeeId, orgId: effectiveOrgId);
       final duplicate = FaceRecognitionService().findBestMatch(
         capturedVector: newVector,
@@ -1350,14 +1368,14 @@ class OfflineSyncService {
         headers: _headers,
         body: jsonEncode({
           "face_embedding_vector": newVector,
-          "face_update_count": currentUpdateCount + 1,
+          "face_update_count": nextUpdateCount,
         }),
       );
 
       if (response.statusCode == 200 || response.statusCode == 204) {
-        final memberships = await getEmployeeMemberships();
+        final latestMemberships = await getEmployeeMemberships();
         EmployeeSession? targetSession;
-        for (final m in memberships) {
+        for (final m in latestMemberships) {
           if (m.id == employeeId) {
             targetSession = m;
             break;
@@ -1380,7 +1398,7 @@ class OfflineSyncService {
             deviceModel: targetSession.deviceModel,
             employeeMatricule: targetSession.employeeMatricule,
             faceEmbeddingVector: newVector,
-            faceUpdateCount: currentUpdateCount + 1,
+            faceUpdateCount: nextUpdateCount,
             establishmentLat: targetSession.establishmentLat,
             establishmentLng: targetSession.establishmentLng,
             establishmentRadius: targetSession.establishmentRadius,
@@ -1401,7 +1419,7 @@ class OfflineSyncService {
           );
           await _upsertMembershipOnly(updated);
         }
-        return {"success": true, "message": "Signature faciale certifiée avec succès (Quota : ${currentUpdateCount + 1}/2)."};
+        return {"success": true, "message": "Signature faciale V3 certifiée avec succès (Quota : $nextUpdateCount/2)."};
       }
     } catch (e) {
       return {"success": false, "message": "Erreur serveur : $e"};
@@ -2028,6 +2046,8 @@ class OfflineSyncService {
         'GNSS_SPOOF_ANOMALY': 60,
         'TELEPORT_SPEED_ANOMALY': 65,
         'MULTI_ACCOUNT_DEVICE_ATTEMPT': 50,
+        'FACE_DUPLICATE_ATTEMPT': 55,
+        'FACE_MISMATCH_PUNCH': 55,
         'LATE_CHECKOUT_SUSPICION': 35,
         'FACE_MISMATCH_ASSISTED': 35,
         'WIFI_BSSID_MISMATCH': 25,
@@ -2040,6 +2060,8 @@ class OfflineSyncService {
         'GPS_NETWORK_DIVERGENCE': 'Incohérence majeure GPS satellite vs réseau GSM/Wi-Fi',
         'GNSS_SPOOF_ANOMALY': 'Anomalie matérielle GNSS (signal synthétique figé)',
         'TELEPORT_SPEED_ANOMALY': 'Téléportation GPS impossible détectée',
+        'FACE_DUPLICATE_ATTEMPT': 'Tentative d\'enrôlement d\'un visage déjà lié à un autre compte',
+        'FACE_MISMATCH_PUNCH': 'Échec vérification faciale directe au pointage (suspicion usurpation)',
         'LATE_CHECKOUT_SUSPICION': 'Départ anormalement tardif (> +30 min après fin prévue)',
         'FACE_MISMATCH_ASSISTED': 'Échec vérification faciale assistée',
         'WIFI_BSSID_MISMATCH': 'Wi-Fi entreprise requis non détecté',

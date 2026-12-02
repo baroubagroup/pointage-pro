@@ -422,6 +422,7 @@ export default function MaquetteGerantPage() {
   // Politique de sécurité réelle synchronisée avec pointage_organizations.security_config
   const [orgSecurityConfigRaw, setOrgSecurityConfigRaw] = useState<Record<string, any>>({});
   const [secBiometricsRequired, setSecBiometricsRequired] = useState(true);
+  const [secFaceOnPunchRequired, setSecFaceOnPunchRequired] = useState(true);
   const [secMockGpsBlocked, setSecMockGpsBlocked] = useState(true);
   const [secDeviceBindingStrict, setSecDeviceBindingStrict] = useState(true);
   const [secWifiMandatory, setSecWifiMandatory] = useState(false);
@@ -578,6 +579,7 @@ export default function MaquetteGerantPage() {
           const sc = orgData.security_config;
           setOrgSecurityConfigRaw(sc);
           setSecBiometricsRequired(sc.require_biometrics !== false);
+          setSecFaceOnPunchRequired(sc.require_face_on_punch !== false);
           setSecMockGpsBlocked(sc.hard_block_mock_gps !== false);
           setSecDeviceBindingStrict(sc.require_device_binding !== false);
           setSecWifiMandatory(sc.require_wifi_bssid === true);
@@ -1579,6 +1581,7 @@ export default function MaquetteGerantPage() {
     const updatedConfig = {
       ...orgSecurityConfigRaw,
       require_biometrics: secBiometricsRequired,
+      require_face_on_punch: secFaceOnPunchRequired,
       hard_block_mock_gps: secMockGpsBlocked,
       require_device_binding: secDeviceBindingStrict,
       require_wifi_bssid: secWifiMandatory
@@ -1602,6 +1605,7 @@ export default function MaquetteGerantPage() {
       if (error) throw error;
       recordAuditEvent('SECURITY_POLICY_UPDATED', 'WARNING', {
         require_biometrics: secBiometricsRequired,
+        require_face_on_punch: secFaceOnPunchRequired,
         hard_block_mock_gps: secMockGpsBlocked,
         require_device_binding: secDeviceBindingStrict,
         require_wifi_bssid: secWifiMandatory
@@ -6091,6 +6095,26 @@ export default function MaquetteGerantPage() {
                       className={`w-11 h-6 rounded-full transition p-1 cursor-pointer shrink-0 ${secBiometricsRequired ? 'bg-blue-600' : 'bg-slate-300'}`}
                     >
                       <div className={`w-4 h-4 rounded-full bg-white transition-transform ${secBiometricsRequired ? 'translate-x-5' : 'translate-x-0'}`} />
+                    </button>
+                  </div>
+
+                  {/* 1b. Scan Visage Obligatoire au Pointage (Anti-Prêt de Smartphone) */}
+                  <div className="flex items-center justify-between p-3 bg-indigo-50/70 rounded-2xl border border-indigo-100 gap-2">
+                    <div className="flex items-start gap-2">
+                      <Camera className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold text-slate-900 block">Scan Visage Obligatoire au Pointage</span>
+                        <span className="text-[10px] text-slate-600 block leading-snug">
+                          Exige le scan facial haute précision (comparé au profil) à chaque pointage pour prouver la présence réelle.
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSecFaceOnPunchRequired(p => !p)}
+                      className={`w-11 h-6 rounded-full transition p-1 cursor-pointer shrink-0 ${secFaceOnPunchRequired ? 'bg-blue-600' : 'bg-slate-300'}`}
+                    >
+                      <div className={`w-4 h-4 rounded-full bg-white transition-transform ${secFaceOnPunchRequired ? 'translate-x-5' : 'translate-x-0'}`} />
                     </button>
                   </div>
 

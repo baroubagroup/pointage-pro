@@ -134,7 +134,7 @@ function ApkDownloadContent() {
                       Pour Collaborateurs
                     </span>
                     <h3 className="text-lg font-black text-slate-900 mt-1">Watillo</h3>
-                    <p className="text-[11px] font-mono text-slate-500">v1.2.5 • Build 17 • ~58 Mo</p>
+                    <p className="text-[11px] font-mono text-slate-500">v1.2.6 • Build 18 • ~59 Mo</p>
                   </div>
                 </div>
               </div>
@@ -146,7 +146,7 @@ function ApkDownloadContent() {
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Face ID MLK_GEO_V2 (≥ 90 %) anti-doublon &amp; dépannage collègue 1:N</span>
+                  <span>Face ID MLK_GEO_V3 (39 points + vivacité active) obligatoire au pointage</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -195,7 +195,7 @@ function ApkDownloadContent() {
                       Pour Dirigeants & RH
                     </span>
                     <h3 className="text-lg font-black text-white mt-1">Watillo Gérant</h3>
-                    <p className="text-[11px] font-mono text-slate-400">v1.2.3 • Build 6 • ~76 Mo</p>
+                    <p className="text-[11px] font-mono text-slate-400">v1.2.4 • Build 7 • ~78 Mo</p>
                   </div>
                 </div>
               </div>

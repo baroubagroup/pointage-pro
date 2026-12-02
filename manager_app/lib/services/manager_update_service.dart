@@ -9,8 +9,8 @@ class ManagerUpdateService {
   factory ManagerUpdateService() => _instance;
   ManagerUpdateService._internal();
 
-  static const String currentAppVersion = '1.2.3';
-  static const int currentVersionCode = 6;
+  static const String currentAppVersion = '1.2.4';
+  static const int currentVersionCode = 7;
   static const String githubBootstrapUrl =
       'https://raw.githubusercontent.com/baroubagroup/pointage-pro/master/remote_bootstrap.json';
 

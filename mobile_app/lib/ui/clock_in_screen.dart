@@ -6,12 +6,14 @@ import 'package:geolocator/geolocator.dart';
 import 'package:intl/intl.dart';
 import '../models/employee_session.dart';
 import '../models/punch_model.dart';
+import '../services/face_recognition_service.dart';
 import '../services/offline_sync_service.dart';
 import '../services/security_service.dart';
 import '../services/smart_reminder_service.dart';
 import 'colleague_assistance_dialog.dart';
 import 'enrollment_screen.dart';
 import 'justification_modal.dart';
+import 'live_face_scanner_dialog.dart';
 import 'watillo_logo.dart';
 import 'watillo_svg_icons.dart';
 
@@ -54,6 +56,8 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
   String? _lastAutoReportedSig;
   DateTime? _lastAutoReportedAt;
   String? _cachedDeviceId;
+  EmployeeSession? _latestSession;
+  bool _faceEnrollmentPromptActive = false;
 
   // Timeline 4 Temps & State Machine
   DayWorkState _workState = DayWorkState.notArrived;
@@ -108,12 +112,136 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
 
     _refreshDayFSM();
     _loadLocalPhoto();
+    _enforceInitialFaceEnrollmentIfRequired();
     _securityService.startAntiFraudMonitoring();
     _startLiveGpsTracking();
     _verifyDeviceLinkActive();
     _deviceBindingTimer = Timer.periodic(const Duration(seconds: 12), (_) {
       _verifyDeviceLinkActive();
     });
+  }
+
+  Future<void> _enforceInitialFaceEnrollmentIfRequired() async {
+    try {
+      final secConfig = await _syncService.getOrganizationSecurityConfig(widget.session.orgId);
+      final bool requireFace = secConfig['require_face_on_punch'] != false;
+      _syncService.leaderboardEnabledNotifier.value = secConfig['leaderboard_enabled'] != false;
+      if (!requireFace || !mounted) return;
+
+      final effSession = _latestSession ?? widget.session;
+      final existingVec = effSession.faceEmbeddingVector ?? '';
+      if (existingVec.startsWith(FaceRecognitionService.vectorPrefix)) return;
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _promptMandatoryFaceEnrollment();
+        }
+      });
+    } catch (e) {
+      debugPrint("Erreur contrôle initial Face ID: $e");
+    }
+  }
+
+  Future<bool> _promptMandatoryFaceEnrollment() async {
+    if (_faceEnrollmentPromptActive || !mounted) return false;
+    _faceEnrollmentPromptActive = true;
+    try {
+      while (mounted) {
+        final effSession = _latestSession ?? widget.session;
+        if ((effSession.faceEmbeddingVector ?? '').startsWith(FaceRecognitionService.vectorPrefix)) {
+          return true;
+        }
+        final outcome = await showDialog<LiveFaceScanOutcome>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => LiveFaceScannerDialog(
+            mode: FaceScanMode.mandatoryFirstEnrollment,
+            employeeName: effSession.fullName,
+            keepPhotoFile: true,
+          ),
+        );
+
+        if (!mounted) return false;
+        if (outcome == null) return false;
+
+        if (outcome.requestedLogout) {
+          final fallback = await _syncService.leaveCompanyMembership(effSession.id);
+          if (!mounted) return false;
+          if (fallback != null && widget.onSwitchSession != null) {
+            await widget.onSwitchSession!(fallback);
+          } else {
+            Navigator.of(context).pushAndRemoveUntil(
+              MaterialPageRoute(builder: (_) => const EnrollmentScreen()),
+              (route) => false,
+            );
+          }
+          return false;
+        }
+
+        if (!outcome.verified) continue;
+
+        final res = await _syncService.updateFaceSignature(
+          employeeId: effSession.id,
+          newVector: outcome.biometricVector,
+          currentUpdateCount: effSession.faceUpdateCount,
+          orgId: effSession.orgId,
+          orgCode: effSession.orgCode,
+          employeeName: effSession.fullName,
+          allowInitialMigration: true,
+        );
+
+        if (res['success'] == true) {
+          if (outcome.photoPath != null) {
+            final saved = await _syncService.saveLocalProfilePhoto(effSession.id, outcome.photoPath!);
+            if (mounted && saved != null) setState(() => _localPhotoPath = saved);
+          }
+          final updated = await _syncService.getStoredEmployeeSession();
+          if (updated != null && mounted) {
+            setState(() => _latestSession = updated);
+            _showSnackbar("Visage V3 certifié ! Votre compte est protégé par Face ID au pointage.");
+            if (widget.onSwitchSession != null) {
+              unawaited(widget.onSwitchSession!(updated));
+            }
+          }
+          return true;
+        } else {
+          if (outcome.photoPath != null) {
+            try {
+              await File(outcome.photoPath!).delete();
+            } catch (_) {}
+          }
+          if (!mounted) return false;
+          await showDialog<void>(
+            context: context,
+            builder: (errCtx) => AlertDialog(
+              backgroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+              title: const Text(
+                "Enrôlement facial refusé",
+                style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w900, fontSize: 16),
+              ),
+              content: Text(
+                res['message']?.toString() ?? "Impossible d'enregistrer cette signature faciale.",
+                style: const TextStyle(color: Color(0xFF334155), fontSize: 13),
+              ),
+              actions: [
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(errCtx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF1D4ED8),
+                    foregroundColor: Colors.white,
+                  ),
+                  child: const Text("Reprendre"),
+                ),
+              ],
+            ),
+          );
+        }
+      }
+      return false;
+    } finally {
+      _faceEnrollmentPromptActive = false;
+    }
   }
 
   Future<void> _loadLocalPhoto() async {
@@ -855,6 +983,63 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
         if (!authenticated) {
           _showSnackbar("Pointage annulé : la validation biométrique (Empreinte / FaceID) est exigée par l'entreprise.", isError: true);
           setState(() => _isLoading = false);
+          return;
+        }
+      }
+
+      // 3b. Scan facial haute précision en direct (preuve physique réelle sur site, anti-prêt de téléphone)
+      final bool requireFaceOnPunch = secConfig['require_face_on_punch'] != false;
+      if (requireFaceOnPunch) {
+        String currentFaceVec = (_latestSession ?? widget.session).faceEmbeddingVector ?? '';
+        if (!currentFaceVec.startsWith(FaceRecognitionService.vectorPrefix)) {
+          if (mounted) setState(() => _isLoading = false);
+          final enrolledOk = await _promptMandatoryFaceEnrollment();
+          if (!enrolledOk || !mounted) return;
+          currentFaceVec = (_latestSession ?? widget.session).faceEmbeddingVector ?? '';
+          if (!currentFaceVec.startsWith(FaceRecognitionService.vectorPrefix)) {
+            _showSnackbar("Enrôlement facial V3 requis avant tout pointage.", isError: true);
+            return;
+          }
+          setState(() => _isLoading = true);
+        }
+
+        if (!mounted) return;
+        final deviceForFraud = await _securityService.getDeviceMetadata();
+        if (!mounted) return;
+        final faceOutcome = await showDialog<LiveFaceScanOutcome>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => LiveFaceScannerDialog(
+            mode: FaceScanMode.verifyPunch,
+            employeeName: (_latestSession ?? widget.session).fullName,
+            expectedVector: currentFaceVec,
+            keepPhotoFile: false,
+            onIdentityMismatch: (double mismatchScore) async {
+              await _syncService.reportFraudSuspicion(
+                orgId: widget.session.orgId,
+                orgCode: widget.session.orgCode,
+                employeeId: widget.session.id,
+                employeeName: widget.session.fullName,
+                reasonCode: 'FACE_MISMATCH_PUNCH',
+                deviceId: deviceForFraud.deviceId,
+                details: {
+                  'punch_type': type.name,
+                  'similarity_percent': double.parse(mismatchScore.toStringAsFixed(1)),
+                  'threshold_percent': FaceRecognitionService.minSimilarityThreshold,
+                },
+              );
+            },
+          ),
+        );
+
+        if (faceOutcome == null || !faceOutcome.verified) {
+          if (mounted) {
+            setState(() => _isLoading = false);
+            _showSnackbar(
+              "Pointage bloqué : vérification faciale directe + vivacité requise par l'entreprise.",
+              isError: true,
+            );
+          }
           return;
         }
       }

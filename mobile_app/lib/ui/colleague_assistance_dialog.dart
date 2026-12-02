@@ -113,7 +113,7 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
     if (v2Count == 0) {
       setState(() {
         _scanStatusText =
-            "Aucun profil MLK_GEO_V2 enregistré chez vos collègues. Ils doivent d'abord capturer leur visage V2 dans l'onglet Profil.";
+            "Aucun profil MLK_GEO_V3 enregistré chez vos collègues. Ils doivent d'abord certifier leur visage dans l'application.";
       });
       return;
     }
@@ -122,7 +122,8 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
       _isVerifying = true;
       _matchedColleague = null;
       _matchedScore = 0.0;
-      _scanStatusText = "Extraction MLK_GEO_V2 en mémoire vive et recherche 1:N (>= 90%)...";
+      _scanStatusText =
+          "Extraction MLK_GEO_V3 (39 points) en mémoire vive et recherche 1:N (>= ${FaceRecognitionService.minSimilarityThreshold.toStringAsFixed(0)}%)...";
     });
 
     try {
@@ -156,7 +157,7 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
 
       if (match == null) {
         throw Exception(
-          "Aucun visage reconnu à >= 90% dans votre organisation. Demandez au collègue de se placer bien face à l'objectif ou d'enregistrer son Face ID V2.",
+          "Aucun visage reconnu à >= ${FaceRecognitionService.minSimilarityThreshold.toStringAsFixed(0)}% dans votre organisation. Demandez au collègue de se placer bien face à l'objectif ou de certifier son profil facial V3.",
         );
       }
 
@@ -262,7 +263,7 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
         wifiBssid: currentBssid,
         flagReasons: <String>{
           "ASSISTANCE_DEPANNAGE",
-          "MLK_GEO_V2_1N_${_matchedScore.round()}",
+          "MLK_GEO_V3_1N_${_matchedScore.round()}",
           "SANS_STOCKAGE_PHOTO",
           ...verifiedLoc.verifiedFlags,
         }.toList(),
@@ -282,7 +283,7 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
           _isVerifying = false;
           _verificationSuccess = true;
           _scanStatusText =
-              "Pointage validé pour $colleagueName (${_matchedScore.toStringAsFixed(1)}% Face ID V2) !";
+              "Pointage validé pour $colleagueName (${_matchedScore.toStringAsFixed(1)}% Face ID V3) !";
         });
       }
     } catch (e) {
@@ -333,7 +334,7 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
                             style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
                           ),
                           Text(
-                            "Reconnaissance auto Face ID V2 (>= 90%)",
+                            "Reconnaissance auto Face ID V3 (>= 86%)",
                             style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
                           ),
                         ],
@@ -473,7 +474,7 @@ class _ColleagueAssistanceDialogState extends State<ColleagueAssistanceDialog> w
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        "MLK_GEO_V2 (>= 90%) : Zéro sélection manuelle et zéro photo conservée. L'empreinte est identifiée directement en RAM.",
+                        "MLK_GEO_V3 (39 points >= 86%) : Zéro sélection manuelle et zéro photo conservée. L'empreinte est identifiée directement en RAM.",
                         style: TextStyle(color: Color(0xFF94A3B8), fontSize: 10),
                       ),
                     ),

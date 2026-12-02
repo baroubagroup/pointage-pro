@@ -1,11 +1,11 @@
 import 'dart:io';
-import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import '../models/employee_session.dart';
 import '../services/face_recognition_service.dart';
 import '../services/offline_sync_service.dart';
 import '../services/update_service.dart';
 import 'enrollment_screen.dart';
+import 'live_face_scanner_dialog.dart';
 import 'watillo_svg_icons.dart';
 
 class ProfileTab extends StatefulWidget {
@@ -50,7 +50,9 @@ class _ProfileTabState extends State<ProfileTab> {
   }
 
   Future<void> _handleUpdateFaceSignature() async {
-    if (_currentSession.faceUpdateCount >= 2) {
+    final bool needsV3Migration =
+        !(_currentSession.faceEmbeddingVector?.startsWith(FaceRecognitionService.vectorPrefix) ?? false);
+    if (_currentSession.faceUpdateCount >= 2 && !needsV3Migration) {
       showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -86,54 +88,57 @@ class _ProfileTabState extends State<ProfileTab> {
       return;
     }
 
-    // Ouvrir le modal caméra réel
-    showDialog(
+    final outcome = await showDialog<LiveFaceScanOutcome>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => _FaceCaptureModal(
-        onCaptureSuccess: (newVector, photoPath) async {
-          setState(() => _isUpdatingFace = true);
-          final res = await OfflineSyncService().updateFaceSignature(
-            employeeId: _currentSession.id,
-            newVector: newVector,
-            currentUpdateCount: _currentSession.faceUpdateCount,
-            orgId: _currentSession.orgId,
-            orgCode: _currentSession.orgCode,
-            employeeName: _currentSession.fullName,
-          );
-          String? savedPath;
-          if (res['success'] == true) {
-            savedPath = await OfflineSyncService().saveLocalProfilePhoto(_currentSession.id, photoPath);
-          } else {
-            try {
-              await File(photoPath).delete();
-            } catch (_) {}
-          }
-          if (mounted) {
-            setState(() {
-              _isUpdatingFace = false;
-              if (savedPath != null) _localPhotoPath = savedPath;
-            });
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(res['message'] ?? ''),
-                backgroundColor: res['success'] == true ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-                behavior: SnackBarBehavior.floating,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            );
-            if (res['success'] == true) {
-              final updated = await OfflineSyncService().getStoredEmployeeSession();
-              if (updated != null && mounted) {
-                setState(() {
-                  _currentSession = updated;
-                });
-              }
-            }
-          }
-        },
+      builder: (ctx) => LiveFaceScannerDialog(
+        mode: FaceScanMode.updateProfile,
+        employeeName: _currentSession.fullName,
+        keepPhotoFile: true,
       ),
     );
+    if (outcome == null || !outcome.verified || !mounted) return;
+
+    setState(() => _isUpdatingFace = true);
+    final res = await OfflineSyncService().updateFaceSignature(
+      employeeId: _currentSession.id,
+      newVector: outcome.biometricVector,
+      currentUpdateCount: _currentSession.faceUpdateCount,
+      orgId: _currentSession.orgId,
+      orgCode: _currentSession.orgCode,
+      employeeName: _currentSession.fullName,
+      allowInitialMigration: needsV3Migration,
+    );
+    String? savedPath;
+    if (res['success'] == true && outcome.photoPath != null) {
+      savedPath = await OfflineSyncService().saveLocalProfilePhoto(_currentSession.id, outcome.photoPath!);
+    } else if (outcome.photoPath != null) {
+      try {
+        await File(outcome.photoPath!).delete();
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    setState(() {
+      _isUpdatingFace = false;
+      if (savedPath != null) _localPhotoPath = savedPath;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(res['message'] ?? ''),
+        backgroundColor: res['success'] == true ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+    if (res['success'] == true) {
+      final updated = await OfflineSyncService().getStoredEmployeeSession();
+      if (updated != null && mounted) {
+        setState(() {
+          _currentSession = updated;
+        });
+        await widget.onSwitchSession?.call(updated);
+      }
+    }
   }
 
   Future<void> _handleLeaveCurrentWorkspace(BuildContext context) async {
@@ -771,13 +776,19 @@ class _ProfileTabState extends State<ProfileTab> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                          color: (_currentSession.faceEmbeddingVector?.startsWith(FaceRecognitionService.vectorPrefix) ?? false)
+                              ? const Color(0xFF10B981).withValues(alpha: 0.12)
+                              : const Color(0xFFF59E0B).withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          _currentSession.faceEmbeddingVector != null ? "Actif & Certifié" : "Non configuré",
-                          style: const TextStyle(
-                            color: Color(0xFF10B981),
+                          (_currentSession.faceEmbeddingVector?.startsWith(FaceRecognitionService.vectorPrefix) ?? false)
+                              ? "Certifié V3"
+                              : (_currentSession.faceEmbeddingVector != null ? "Mise à niveau V3" : "Non configuré"),
+                          style: TextStyle(
+                            color: (_currentSession.faceEmbeddingVector?.startsWith(FaceRecognitionService.vectorPrefix) ?? false)
+                                ? const Color(0xFF10B981)
+                                : const Color(0xFFD97706),
                             fontSize: 10,
                             fontWeight: FontWeight.w800,
                           ),
@@ -787,7 +798,7 @@ class _ProfileTabState extends State<ProfileTab> {
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    "Votre signature faciale est calculée en mémoire vive (RAM) et permet de vous authentifier sans mot de passe si vous utilisez l'appareil d'un collègue.",
+                    "Signature biométrique V3 (39 descripteurs + vivacité active) vérifiant votre présence réelle lors des pointages et du dépannage collègue.",
                     style: TextStyle(color: Color(0xFF64748B), fontSize: 11.5, height: 1.4),
                   ),
                   const SizedBox(height: 14),
@@ -809,7 +820,10 @@ class _ProfileTabState extends State<ProfileTab> {
                         Text(
                           "${_currentSession.faceUpdateCount}/2 modifications",
                           style: TextStyle(
-                            color: _currentSession.faceUpdateCount >= 2 ? const Color(0xFFEF4444) : const Color(0xFF2563EB),
+                            color: (_currentSession.faceUpdateCount >= 2 &&
+                                    (_currentSession.faceEmbeddingVector?.startsWith(FaceRecognitionService.vectorPrefix) ?? false))
+                                ? const Color(0xFFEF4444)
+                                : const Color(0xFF2563EB),
                             fontSize: 12,
                             fontWeight: FontWeight.w800,
                           ),
@@ -821,26 +835,38 @@ class _ProfileTabState extends State<ProfileTab> {
                   const SizedBox(height: 14),
 
                   // Bouton Mettre à jour avec Caméra
-                  SizedBox(
-                    width: double.infinity,
-                    height: 46,
-                    child: OutlinedButton.icon(
-                      onPressed: _isUpdatingFace ? null : _handleUpdateFaceSignature,
-                      icon: const Icon(Icons.camera_alt_outlined, size: 17),
-                      label: Text(
-                        _currentSession.faceUpdateCount >= 2
-                            ? "Quota de modifications épuisé"
-                            : "Prendre mon selfie biométrique",
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: _currentSession.faceUpdateCount >= 2 ? const Color(0xFF94A3B8) : const Color(0xFF2563EB),
-                        side: BorderSide(
-                          color: _currentSession.faceUpdateCount >= 2 ? const Color(0xFFE2E8F0) : const Color(0xFF2563EB),
+                  Builder(
+                    builder: (_) {
+                      final isV3Ready = _currentSession.faceEmbeddingVector?.startsWith(FaceRecognitionService.vectorPrefix) ?? false;
+                      final quotaLocked = _currentSession.faceUpdateCount >= 2 && isV3Ready;
+                      return SizedBox(
+                        width: double.infinity,
+                        height: 46,
+                        child: OutlinedButton.icon(
+                          onPressed: _isUpdatingFace ? null : _handleUpdateFaceSignature,
+                          icon: WatilloSvg(
+                            'camera',
+                            size: 17,
+                            color: quotaLocked ? const Color(0xFF94A3B8) : const Color(0xFF2563EB),
+                          ),
+                          label: Text(
+                            quotaLocked
+                                ? "Quota de modifications épuisé"
+                                : (!isV3Ready
+                                    ? "Certifier mon visage haute précision (V3)"
+                                    : "Mettre à jour mon scan facial V3"),
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: quotaLocked ? const Color(0xFF94A3B8) : const Color(0xFF2563EB),
+                            side: BorderSide(
+                              color: quotaLocked ? const Color(0xFFE2E8F0) : const Color(0xFF2563EB),
+                            ),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
                         ),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -1187,165 +1213,6 @@ class _SecurityTile extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _FaceCaptureModal extends StatefulWidget {
-  final Function(String biometricVector, String photoPath) onCaptureSuccess;
-
-  const _FaceCaptureModal({required this.onCaptureSuccess});
-
-  @override
-  State<_FaceCaptureModal> createState() => _FaceCaptureModalState();
-}
-
-class _FaceCaptureModalState extends State<_FaceCaptureModal> {
-  CameraController? _cameraController;
-  bool _isInit = false;
-  bool _isProcessing = false;
-  String? _errorMessage;
-
-  @override
-  void initState() {
-    super.initState();
-    _initCam();
-  }
-
-  Future<void> _initCam() async {
-    try {
-      final cameras = await availableCameras();
-      if (cameras.isNotEmpty) {
-        final front = cameras.firstWhere(
-          (c) => c.lensDirection == CameraLensDirection.front,
-          orElse: () => cameras.first,
-        );
-        _cameraController = CameraController(front, ResolutionPreset.medium, enableAudio: false);
-        await _cameraController!.initialize();
-        if (mounted) setState(() => _isInit = true);
-      }
-    } catch (e) {
-      if (mounted) setState(() => _errorMessage = "Erreur caméra : $e");
-    }
-  }
-
-  @override
-  void dispose() {
-    _cameraController?.dispose();
-    super.dispose();
-  }
-
-  Future<void> _captureAndAnalyze() async {
-    if (_cameraController == null || !_cameraController!.value.isInitialized) return;
-    setState(() {
-      _isProcessing = true;
-      _errorMessage = null;
-    });
-
-    try {
-      final photo = await _cameraController!.takePicture();
-      final bytes = await photo.readAsBytes();
-      final result = await FaceRecognitionService().analyzeFaceCapture(
-        imagePath: photo.path,
-        imageBytes: bytes,
-      );
-
-      if (!result.isValidFace) {
-        setState(() {
-          _isProcessing = false;
-          _errorMessage = result.errorMessage ?? "Visage non détecté.";
-        });
-        return;
-      }
-
-      widget.onCaptureSuccess(result.biometricVector, photo.path);
-      if (mounted) Navigator.pop(context);
-    } catch (e) {
-      setState(() {
-        _isProcessing = false;
-        _errorMessage = "Erreur capture : $e";
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: Colors.white,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
-      child: Padding(
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              "Enrôlement Biométrique Facial",
-              style: TextStyle(
-                color: Color(0xFF0F172A),
-                fontWeight: FontWeight.w900,
-                fontSize: 16,
-              ),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              "Placez votre visage au centre du cadre pour enregistrer votre signature en RAM",
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
-            ),
-            const SizedBox(height: 18),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(22),
-              child: SizedBox(
-                width: 220,
-                height: 220,
-                child: _isInit && _cameraController != null
-                    ? CameraPreview(_cameraController!)
-                    : const Center(child: CircularProgressIndicator(color: Color(0xFF2563EB))),
-              ),
-            ),
-            if (_errorMessage != null) ...[
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFEF2F2),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFFCA5A5)),
-                ),
-                child: Text(
-                  _errorMessage!,
-                  style: const TextStyle(color: Color(0xFFDC2626), fontSize: 11.5, fontWeight: FontWeight.w600),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ],
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text("Annuler", style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.bold)),
-                ),
-                const SizedBox(width: 10),
-                ElevatedButton.icon(
-                  onPressed: _isInit && !_isProcessing ? _captureAndAnalyze : null,
-                  icon: _isProcessing
-                      ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                      : const Icon(Icons.camera_alt, size: 16),
-                  label: Text(_isProcessing ? "Analyse..." : "Prendre mon selfie"),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF2563EB),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    elevation: 0,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

@@ -132,6 +132,7 @@ interface SecurityConfig {
   require_device_binding: boolean;
   require_face_on_colleague_assist: boolean;
   require_biometrics: boolean;
+  require_face_on_punch: boolean;
   block_early_arrival: boolean;
   auto_prompt_delay_justification: boolean;
   allow_offline: boolean;
@@ -244,6 +245,7 @@ const DEFAULT_SECURITY_CONFIG: SecurityConfig = {
   require_device_binding: true,
   require_face_on_colleague_assist: true,
   require_biometrics: true,
+  require_face_on_punch: true,
   block_early_arrival: true,
   auto_prompt_delay_justification: true,
   allow_offline: true,
@@ -544,7 +546,11 @@ function ParametresContent() {
             localStorage.setItem('pointage_org_code', orgData.org_code);
           }
           if (orgData.security_config) {
-            setSecurityConfig(prev => ({ ...prev, ...orgData.security_config }));
+            setSecurityConfig(prev => ({
+              ...prev,
+              ...orgData.security_config,
+              require_face_on_punch: orgData.security_config.require_face_on_punch !== false,
+            }));
             if (orgData.security_config.sector_profile) {
               setSectorProfile(orgData.security_config.sector_profile);
             }
@@ -3029,6 +3035,30 @@ function ParametresContent() {
                 <h4 className="font-bold text-xs text-slate-900">Biométrie Matérielle du Smartphone (Touch ID / Face ID)</h4>
                 <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
                   Exige l'empreinte digitale ou la reconnaissance faciale matérielle du téléphone avant de valider le pointage.
+                </p>
+              </div>
+            </div>
+
+            {/* Règle Scan Visage Direct au Pointage (Anti-prêt de téléphone / Vivacité) */}
+            <div className="bg-white p-5 rounded-3xl border border-blue-200/80 shadow-xs space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="w-10 h-10 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <Eye className="w-5 h-5" />
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={securityConfig.require_face_on_punch !== false}
+                    onChange={() => handleToggleSecurity('require_face_on_punch')}
+                    className="sr-only peer"
+                  />
+                  <div className="w-10 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
+                </label>
+              </div>
+              <div>
+                <h4 className="font-bold text-xs text-slate-900">Scan Visage Obligatoire au Pointage (Anti-Prêt & Vivacité)</h4>
+                <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                  Exige un enrôlement facial dès la 1ère ouverture puis compare le visage en direct au profil lors de chaque pointage (prouve la présence physique réelle).
                 </p>
               </div>
             </div>

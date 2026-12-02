@@ -32,35 +32,34 @@ export async function GET(request: NextRequest) {
     app: {
       name: 'Watillo (Application Collaborateur Android)',
       package: 'com.barouba.pointage_mobile',
-      currentVersion: '1.2.5',
-      versionCode: 17,
-      minSupportedVersion: '1.2.5',
+      currentVersion: '1.2.6',
+      versionCode: 18,
+      minSupportedVersion: '1.2.6',
       isUpdateRequired: true,
       releaseDate: '2026-12-02',
       apkDownloadUrl: `${baseUrl}/api/app/download?app=employe`,
       apkDirectUrl: `${baseUrl}/apk/watillo-employe.apk`,
       changelog: [
-        'Support Multi-Entreprises complet avec sélecteur instantané et isolation par organisation',
-        'Jetons d\'activation cryptographiques WTL-XXXX-XXXX-XXXX haute sécurité (correspondance exacte)',
-        'Onglet Activité 100 % connecté aux données réelles + navigation de période fonctionnelle',
-        'Cartes de Ponctualité VIP texturées carbone/métal & icônes vectorielles SVG haute netteté'
+        'Moteur biométrique facial MLK_GEO_V3 (39 descripteurs canoniques + vivacité anti-photo)',
+        'Vérification faciale directe obligatoire à la 1ère ouverture et à chaque pointage (si activée par la direction)',
+        'Animation de démarrage Sceau Impulsion Prestige (#4 + #5) immédiate sans écran statique',
+        'Ouverture directe du téléchargement APK depuis la notification de mise à jour'
       ]
     },
     managerApp: {
       name: 'Watillo Gérant (Application Dirigeant Android)',
       package: 'com.barouba.watillo_gerant',
-      currentVersion: '1.2.3',
-      versionCode: 6,
-      minSupportedVersion: '1.2.3',
+      currentVersion: '1.2.4',
+      versionCode: 7,
+      minSupportedVersion: '1.2.4',
       releaseDate: '2026-12-02',
       apkDownloadUrl: `${baseUrl}/api/app/download?app=gerant`,
       apkDirectUrl: `${baseUrl}/apk/watillo-gerant.apk`,
       changelog: [
-        'Connexion stricte et isolée par Email professionnel + Mot de passe (suppression de la liste publique)',
-        'Correction du bouton Approuver uniquement affiché pour les demandes d\'auto-enrôlement',
-        'Jetons cryptographiques WTL-XXXX-XXXX-XXXX & icônes vectorielles SVG',
-        'Agrégation directe Supabase 200 dernières alertes Anti-Fraude + vérification auto de mise à jour',
-        'Extraction native de liens Google Maps & Import Excel (.xlsx/.csv) universel'
+        'Nouveau commutateur Scan Visage (Face ID) obligatoire au pointage (activé par défaut)',
+        'Détection et remontée des alertes FACE_MISMATCH_PUNCH dans le barème Anti-Fraude',
+        'Animation de démarrage Sceau Impulsion Prestige (#4 + #5) instantanée dès l\'ouverture',
+        'Jetons cryptographiques WTL-XXXX-XXXX-XXXX & connexion stricte Email + Mot de passe'
       ]
     },
     serverTimeUtc: new Date().toISOString()

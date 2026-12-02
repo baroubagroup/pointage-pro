@@ -39,6 +39,7 @@ class _SecuriteTabState extends State<SecuriteTab> {
   String _auditSevFilter = 'ALL'; // 'ALL' | 'CRITICAL' | 'WARNING' | 'INFO'
 
   late bool _reqBio;
+  late bool _reqFaceOnPunch;
   late bool _blockMock;
   late bool _devBind;
   late bool _wifiReq;
@@ -53,6 +54,7 @@ class _SecuriteTabState extends State<SecuriteTab> {
   void _syncFlagsFromConfig() {
     final sc = widget.securityConfig;
     _reqBio = sc['require_biometrics'] ?? true;
+    _reqFaceOnPunch = sc['require_face_on_punch'] != false;
     _blockMock = sc['hard_block_mock_gps'] ?? true;
     _devBind = sc['require_device_binding'] ?? true;
     _wifiReq = sc['require_wifi_bssid'] ?? false;
@@ -93,6 +95,7 @@ class _SecuriteTabState extends State<SecuriteTab> {
       securityConfig: {
         ...widget.securityConfig,
         'require_biometrics': _reqBio,
+        'require_face_on_punch': _reqFaceOnPunch,
         'hard_block_mock_gps': _blockMock,
         'require_device_binding': _devBind,
         'require_wifi_bssid': _wifiReq,
@@ -310,6 +313,14 @@ class _SecuriteTabState extends State<SecuriteTab> {
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
+                title: const Text('Scan Visage (Face ID) obligatoire au pointage', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
+                subtitle: const Text('Enrôlement requis à l\'ouverture + comparaison en direct au profil à chaque pointage', style: TextStyle(fontSize: 11)),
+                value: _reqFaceOnPunch,
+                activeThumbColor: const Color(0xFF1D4ED8),
+                onChanged: (v) => setState(() => _reqFaceOnPunch = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
                 title: const Text('Bouclier Anti-Fraude GPS 6 Couches', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
                 subtitle: const Text('Bloque Fake GPS, apps spoofer, Root/Magisk/Frida et divergence GNSS', style: TextStyle(fontSize: 11)),
                 value: _blockMock,
@@ -319,7 +330,7 @@ class _SecuriteTabState extends State<SecuriteTab> {
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Liaison 1 Téléphone / Salarié', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
-                subtitle: const Text('Empêche de pointer pour autrui hors dépannage MLK_GEO_V2', style: TextStyle(fontSize: 11)),
+                subtitle: const Text('Empêche de pointer pour autrui hors dépannage Face ID V3', style: TextStyle(fontSize: 11)),
                 value: _devBind,
                 activeThumbColor: const Color(0xFF1D4ED8),
                 onChanged: (v) => setState(() => _devBind = v),

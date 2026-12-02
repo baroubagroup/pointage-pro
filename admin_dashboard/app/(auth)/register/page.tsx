@@ -190,6 +190,7 @@ function RegisterContent() {
         trial_active: true,
         trial_ends_at: trialEndsAt,
         require_biometrics: true,
+        require_face_on_punch: true,
         require_selfie: false,
         require_face_on_colleague_assist: true,
         require_device_binding: true,

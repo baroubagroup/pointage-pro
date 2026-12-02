@@ -71,6 +71,7 @@ class ManagerApiService {
       'OUT_OF_GEOFENCE_ATTEMPT': 'Tentative de pointage hors du périmètre autorisé',
       'LATE_CHECKOUT_SUSPICION': 'Départ anormalement tardif (> +30 min après fin prévue)',
       'FACE_MISMATCH_ASSISTED': 'Échec de vérification faciale en pointage assisté',
+      'FACE_MISMATCH_PUNCH': 'Échec vérification faciale directe au pointage (suspicion usurpation)',
       'FACE_DUPLICATE_ATTEMPT': 'Tentative d\'enrôlement de visage déjà lié à un autre compte',
       'DAY_REOPENED_EXCEPTION': 'Réouverture exceptionnelle d\'une journée clôturée (1×/jour)',
       'MULTI_ACCOUNT_DEVICE_ATTEMPT': 'Tentative multi-comptes sur un même téléphone',
