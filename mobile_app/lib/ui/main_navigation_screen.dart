@@ -11,6 +11,7 @@ import 'clock_in_screen.dart';
 import 'leaderboard_tab.dart';
 import 'stats_tab.dart';
 import 'profile_tab.dart';
+import 'watillo_svg_icons.dart';
 
 class MainNavigationScreen extends StatefulWidget {
   final EmployeeSession session;
@@ -101,13 +102,40 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   void _rebuildPages() {
     final mSig = _session.activeMissions.map((m) => '${m['id']}:${m['start_date']}:${m['end_date']}:${m['morning_start']}').join(',');
     final keyStr =
-        '${_session.scheduleCategory}_${_session.morningStart}_${_session.afternoonEnd}_${_session.hasBreakToday}_${_session.scheduleDayOverrides.length}_${_session.faceUpdateCount}_$mSig';
+        '${_session.orgId}_${_session.id}_${_session.scheduleCategory}_${_session.morningStart}_${_session.afternoonEnd}_${_session.hasBreakToday}_${_session.scheduleDayOverrides.length}_${_session.faceUpdateCount}_$mSig';
     _pages = [
-      ClockInScreen(key: ValueKey('clk_$keyStr'), session: _session),
+      ClockInScreen(
+        key: ValueKey('clk_$keyStr'),
+        session: _session,
+        onSwitchSession: _switchSession,
+      ),
       StatsTab(key: ValueKey('sts_$keyStr'), session: _session),
-      LeaderboardTab(key: ValueKey('lb_${_session.orgId}'), session: _session),
-      ProfileTab(key: ValueKey('prf_$keyStr'), session: _session),
+      LeaderboardTab(key: ValueKey('lb_${_session.orgId}_${_session.id}'), session: _session),
+      ProfileTab(
+        key: ValueKey('prf_$keyStr'),
+        session: _session,
+        onSwitchSession: _switchSession,
+      ),
     ];
+  }
+
+  Future<void> _switchSession(EmployeeSession newSession) async {
+    final active = await OfflineSyncService().switchActiveMembership(newSession.id) ?? newSession;
+    if (!mounted) return;
+    setState(() {
+      _session = active;
+      _activeBroadcastBanner = null;
+      _rebuildPages();
+    });
+    SupabaseRealtimeService().start(
+      supabaseUrl: OfflineSyncService().supabaseUrl,
+      anonKey: OfflineSyncService().supabaseAnonKey,
+      orgId: active.orgId,
+    );
+    PushNotificationService().syncOrganizationSubscription(active.orgId, employeeId: active.id);
+    await SmartReminderService().scheduleForSession(active);
+    _syncLatestSession();
+    _checkForEmergencyBroadcast();
   }
 
   Future<void> _syncLatestSession() async {
@@ -134,7 +162,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   Future<void> _checkForEmergencyBroadcast() async {
     if (_isShowingBroadcastDialog) return;
     final broadcast = await OfflineSyncService().fetchUnseenBroadcast(
-      widget.session.orgId,
+      _session.orgId,
       employeeId: _session.id,
     );
     if (!mounted || broadcast == null) return;
@@ -351,25 +379,25 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       ),
       child: Row(
         children: [
-          Expanded(child: _buildNavItem(0, Icons.fingerprint_rounded, "Pointage")),
+          Expanded(child: _buildNavItem(0, 'fingerprint', "Pointage")),
           const SizedBox(width: 4),
-          Expanded(child: _buildNavItem(1, Icons.insights_rounded, "Activité")),
+          Expanded(child: _buildNavItem(1, 'activity', "Activité")),
           const SizedBox(width: 4),
           Expanded(
             child: _buildNavItem(
               2,
-              _leaderboardEnabled ? Icons.emoji_events_rounded : Icons.lock_rounded,
+              _leaderboardEnabled ? 'trophy' : 'lock',
               "Classement",
             ),
           ),
           const SizedBox(width: 4),
-          Expanded(child: _buildNavItem(3, Icons.person_rounded, "Profil")),
+          Expanded(child: _buildNavItem(3, 'user', "Profil")),
         ],
       ),
     );
   }
 
-  Widget _buildNavItem(int index, IconData icon, String label) {
+  Widget _buildNavItem(int index, String svgName, String label) {
     final bool isSelected = _currentIndex == index;
     return GestureDetector(
       onTap: () => setState(() => _currentIndex = index),
@@ -395,8 +423,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              icon,
+            WatilloSvg(
+              svgName,
               color: isSelected ? const Color(0xFF1D4ED8) : Colors.white.withValues(alpha: 0.85),
               size: 19,
             ),

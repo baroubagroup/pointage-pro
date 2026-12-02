@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { checkEmployeeQuota } from '@/lib/plans';
+import { generateSecureEnrollmentToken } from '@/lib/auth-crypto';
 
 export async function GET(req: NextRequest) {
   const orgCode = req.nextUrl.searchParams.get('org')?.trim();
@@ -114,7 +115,7 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        const tokenOut = existing.enrollment_token || `PPRO-${Math.floor(100000 + Math.random() * 900000)}`;
+        const tokenOut = existing.enrollment_token || generateSecureEnrollmentToken();
         if (!existing.enrollment_token) {
           await supabase.from('pointage_employees').update({ enrollment_token: tokenOut }).eq('id', existing.id);
         }
@@ -195,7 +196,7 @@ export async function POST(req: NextRequest) {
     const randSuffix = Math.floor(1000 + Math.random() * 9000);
     const finalMat =
       cleanMat || `${admissionPolicy === 'OPEN' ? 'EVT' : 'REQ'}-${new Date().getFullYear()}-${randSuffix}`;
-    const token = `PPRO-${Math.floor(100000 + Math.random() * 900000)}`;
+    const token = generateSecureEnrollmentToken();
 
     const isOpen = admissionPolicy === 'OPEN';
     const { data: createdEmp, error: insertErr } = await supabase

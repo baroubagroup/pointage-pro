@@ -33,7 +33,6 @@ import {
   Radio,
   FileSpreadsheet,
   Building2,
-  Sparkles,
   PhoneCall,
   MessageCircle,
   Eye,
@@ -81,8 +80,8 @@ export default function GerantMobileAppPage() {
   const [allOrgs, setAllOrgs] = useState<any[]>([]);
   const [showOrgPicker, setShowOrgPicker] = useState(false);
   const [orgId, setOrgId] = useState<string | null>(null);
-  const [orgName, setOrgName] = useState('NAFA BUSINESS');
-  const [orgCode, setOrgCode] = useState('ORG-NB-2026-3653TB');
+  const [orgName, setOrgName] = useState('Mon Entreprise');
+  const [orgCode, setOrgCode] = useState('ORG-WATILLO');
 
   // Données réelles chargées depuis Supabase
   const [loadingDb, setLoadingDb] = useState(true);
@@ -113,11 +112,15 @@ export default function GerantMobileAppPage() {
 
       // 1. Récupération stricte et isolée de l'entreprise connectée
       const activeId = targetOrgId || (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null);
-      let orgQuery = supabase.from('pointage_organizations').select('*');
-      if (activeId) {
-        orgQuery = orgQuery.eq('id', activeId);
+      if (!activeId) {
+        setLoadingDb(false);
+        return;
       }
-      const { data: orgsData } = await orgQuery.limit(1);
+      const { data: orgsData } = await supabase
+        .from('pointage_organizations')
+        .select('*')
+        .eq('id', activeId)
+        .limit(1);
 
       if (orgsData && orgsData.length > 0) {
         const currentOrg = orgsData[0];
@@ -373,7 +376,8 @@ export default function GerantMobileAppPage() {
   const attendancePercent = totalEmployees > 0 ? Math.min(100, Math.round((presentCount / totalEmployees) * 100)) : 0;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white font-sans flex flex-col max-w-md mx-auto shadow-2xl relative border-x border-slate-800">
+    <div className="-m-4 sm:-m-7 min-h-screen bg-[#0B1224] flex justify-center">
+    <div className="min-h-screen bg-slate-950 text-white font-sans flex flex-col w-full max-w-md shadow-2xl relative border-x border-slate-800">
       {/* Toast Notification */}
       {toastMsg && (
         <div className="fixed top-4 left-4 right-4 z-[200] max-w-sm mx-auto bg-blue-600 text-white text-xs font-bold px-4 py-3 rounded-2xl shadow-xl flex items-center justify-between animate-fadeIn">
@@ -414,7 +418,7 @@ export default function GerantMobileAppPage() {
             title="Tester un pointage live"
             className="px-2.5 py-1.5 bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 rounded-xl text-xs font-bold flex items-center gap-1 active:scale-95 transition cursor-pointer"
           >
-            <Sparkles className="w-3 h-3 text-emerald-400" />
+            <Activity className="w-3 h-3 text-emerald-400" />
             <span>Simuler</span>
           </button>
           <Link
@@ -736,7 +740,7 @@ export default function GerantMobileAppPage() {
               <div className="flex items-center justify-between">
                 <div className="flex items-center space-x-2">
                   <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center">
-                    <Sparkles className="w-4 h-4" />
+                    <ShieldCheck className="w-4 h-4" />
                   </div>
                   <div>
                     <h3 className="text-xs font-bold text-white">Portail Web Cloud Synchronisé</h3>
@@ -889,6 +893,7 @@ export default function GerantMobileAppPage() {
           <span className="text-[10px]">Système</span>
         </button>
       </nav>
+    </div>
     </div>
   );
 }

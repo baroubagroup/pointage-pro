@@ -20,7 +20,6 @@ import {
   LogOut,
   Users,
   QrCode,
-  Sparkles,
   CalendarDays,
   ChevronRight,
   Send,
@@ -802,7 +801,7 @@ export default function MaquetteEmployePage() {
                 </div>
                 <p className="font-black text-sm text-slate-900">Scanner QR Code ou Affiche A4</p>
                 <p className="text-[11px] text-slate-500">
-                  Décode automatiquement les QR codes personnels (PPRO-...) ET les QR d&apos;établissement (?org=...).
+                  Décode automatiquement les QR codes personnels (WTL-...) ET les QR d&apos;établissement (?org=...).
                 </p>
                 <button
                   type="button"

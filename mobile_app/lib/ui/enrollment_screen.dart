@@ -15,9 +15,17 @@ import '../services/security_service.dart';
 import '../services/smart_reminder_service.dart';
 import 'main_navigation_screen.dart';
 import 'watillo_logo.dart';
+import 'watillo_svg_icons.dart';
 
 class EnrollmentScreen extends StatefulWidget {
-  const EnrollmentScreen({super.key});
+  final bool isAddingWorkspace;
+  final void Function(EmployeeSession session)? onWorkspaceAdded;
+
+  const EnrollmentScreen({
+    super.key,
+    this.isAddingWorkspace = false,
+    this.onWorkspaceAdded,
+  });
 
   @override
   State<EnrollmentScreen> createState() => _EnrollmentScreenState();
@@ -100,9 +108,9 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
           SnackBar(
             content: Row(
               children: [
-                const Icon(Icons.auto_awesome, color: Colors.amber),
+                const WatilloSvg('key', size: 17, color: Color(0xFFFBBF24)),
                 const SizedBox(width: 8),
-                Expanded(child: Text("Lien Magique détecté : $token")),
+                Expanded(child: Text("Lien direct détecté : $token")),
               ],
             ),
             backgroundColor: const Color(0xFF1E293B),
@@ -163,7 +171,11 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
     _approvalPollingTimer?.cancel();
     _approvalPollingTimer = Timer.periodic(const Duration(seconds: 4), (timer) async {
       if (_pendingApproval == null || _myDeviceId == null || _isProcessing) return;
-      final session = await _syncService.checkReverseEnrollment(_myDeviceId!);
+      final session = await _syncService.checkReverseEnrollment(
+        _myDeviceId!,
+        pendingOrgCode: _orgCodeController.text.trim(),
+        pendingMatricule: _pendingApproval?.matricule,
+      );
       if (session != null && mounted) {
         timer.cancel();
         setState(() => _pendingApproval = null);
@@ -190,7 +202,11 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
     _reverseEnrollPollingTimer?.cancel();
     _reverseEnrollPollingTimer = Timer.periodic(const Duration(seconds: 4), (timer) async {
       if (_selectedModeIndex == 2 && _myDeviceId != null && !_isProcessing) {
-        final session = await _syncService.checkReverseEnrollment(_myDeviceId!);
+        final session = await _syncService.checkReverseEnrollment(
+      _myDeviceId!,
+      pendingOrgCode: _orgCodeController.text.trim(),
+      pendingMatricule: _pendingApproval?.matricule,
+    );
         if (session != null && mounted) {
           timer.cancel();
           _showBindingSuccess(session, _myDeviceModel ?? "Smartphone");
@@ -253,7 +269,7 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
 
       _showManualTokenDialog(
         title: "Code de votre Invitation",
-        subtitle: "QR Code non décodé automatiquement. Renseignez le code d'activation figurant sur votre carton ou message (ex: PPRO-302667) :",
+        subtitle: "QR Code non décodé automatiquement. Renseignez le code d'activation figurant sur votre carton ou message (ex: WTL-8A4K-9M2P-7Q3X) :",
       );
     } catch (e) {
       _showError("Impossible d'accéder à la galerie : $e");
@@ -263,7 +279,7 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
   /// 3. Saisie Manuelle du Code
   void _showManualTokenDialog({
     String title = "Saisie du Code d'Activation",
-    String subtitle = "Renseignez le jeton unique fourni par votre responsable (ex: PPRO-302667 ou 302667) :",
+    String subtitle = "Renseignez le jeton unique fourni par votre responsable (ex: WTL-8A4K-9M2P-7Q3X) :",
   }) {
     showDialog(
       context: context,
@@ -303,13 +319,14 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
             TextField(
               controller: _tokenInputController,
               autofocus: true,
+              textCapitalization: TextCapitalization.characters,
               style: const TextStyle(
                 color: Color(0xFF0F172A),
                 fontWeight: FontWeight.w800,
                 letterSpacing: 1.5,
               ),
               decoration: InputDecoration(
-                hintText: "Ex : PPRO-302667",
+                hintText: "Ex : WTL-8A4K-9M2P-7Q3X",
                 hintStyle: const TextStyle(color: Color(0xFF94A3B8), letterSpacing: 1),
                 filled: true,
                 fillColor: const Color(0xFFF8FAFC),
@@ -357,7 +374,7 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
     );
   }
 
-  /// Vérification et Scellement de l'Appareil (décode QR JSON, URL /rejoindre?..., ou jeton brut PPRO-xxx)
+  /// Vérification et Scellement de l'Appareil (décode QR JSON, URL /rejoindre?..., ou jeton brut WTL-xxx)
   Future<void> _verifyAndEnroll(String rawToken) async {
     String cleanToken = rawToken.trim();
     String? extractedOrg;
@@ -375,9 +392,12 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
       } catch (_) {}
     }
 
-    // 2. Décodage URL QR Code (https://.../rejoindre?org=...&token=... ou pointagepro://join?...)
+    // 2. Décodage URL QR Code (https://.../rejoindre?org=...&token=..., pointagepro://join?..., ou watillo://join?...)
     final lower = cleanToken.toLowerCase();
-    if (lower.startsWith('http://') || lower.startsWith('https://') || lower.startsWith('pointagepro://')) {
+    if (lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        lower.startsWith('pointagepro://') ||
+        lower.startsWith('watillo://')) {
       final parsedUri = Uri.tryParse(cleanToken);
       if (parsedUri != null) {
         final qpToken = parsedUri.queryParameters['token']?.trim();
@@ -484,7 +504,11 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
     if (_myDeviceId == null) return;
     setState(() => _isCheckingReverse = true);
 
-    final session = await _syncService.checkReverseEnrollment(_myDeviceId!);
+    final session = await _syncService.checkReverseEnrollment(
+      _myDeviceId!,
+      pendingOrgCode: _orgCodeController.text.trim(),
+      pendingMatricule: _pendingApproval?.matricule,
+    );
     if (mounted) {
       setState(() => _isCheckingReverse = false);
       if (session != null) {
@@ -565,10 +589,24 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
               PushNotificationService().syncOrganizationSubscription(session.orgId, employeeId: session.id);
               SmartReminderService().scheduleForSession(session);
               Navigator.pop(ctx);
-              Navigator.pushReplacement(
-                context,
-                MaterialPageRoute(builder: (context) => MainNavigationScreen(session: session)),
-              );
+              if (widget.isAddingWorkspace) {
+                widget.onWorkspaceAdded?.call(session);
+                if (Navigator.canPop(context)) {
+                  Navigator.pop(context, session);
+                } else {
+                  Navigator.pushAndRemoveUntil(
+                    context,
+                    MaterialPageRoute(builder: (context) => MainNavigationScreen(session: session)),
+                    (_) => false,
+                  );
+                }
+              } else {
+                Navigator.pushAndRemoveUntil(
+                  context,
+                  MaterialPageRoute(builder: (context) => MainNavigationScreen(session: session)),
+                  (_) => false,
+                );
+              }
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF2563EB),
@@ -645,6 +683,23 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
                 ),
                 child: Column(
                   children: [
+                    if (widget.isAddingWorkspace)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () => Navigator.pop(context),
+                          icon: const WatilloSvg('chevron_left', size: 16, color: Colors.white),
+                          label: const Text(
+                            "Retour à mon espace",
+                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12),
+                          ),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            backgroundColor: Colors.white.withValues(alpha: 0.16),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                      ),
                     Container(
                       width: 62,
                       height: 62,
@@ -669,18 +724,20 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    const Text(
-                      "Watillo",
-                      style: TextStyle(
-                        fontSize: 23,
+                    Text(
+                      widget.isAddingWorkspace ? "Rejoindre une entreprise" : "Watillo",
+                      style: const TextStyle(
+                        fontSize: 22,
                         fontWeight: FontWeight.w900,
                         color: Colors.white,
-                        letterSpacing: 0.4,
+                        letterSpacing: 0.2,
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      "Pointage Biométrique Certifié • Authentification 2026",
+                      widget.isAddingWorkspace
+                          ? "Ajoutez une autre organisation et basculez entre vos postes"
+                          : "Pointage Biométrique Certifié • Authentification 2026",
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Colors.white.withValues(alpha: 0.88), fontSize: 12),
                     ),
@@ -937,9 +994,10 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
                   Expanded(
                     child: TextField(
                       controller: _tokenInputController,
+                      textCapitalization: TextCapitalization.characters,
                       style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w800, fontSize: 13, letterSpacing: 1.2),
                       decoration: InputDecoration(
-                        hintText: "PPRO-302667",
+                        hintText: "WTL-XXXX-XXXX-XXXX",
                         hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
                         filled: true,
                         fillColor: const Color(0xFFF8FAFC),
@@ -957,7 +1015,10 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
                           borderRadius: BorderRadius.circular(14),
                           borderSide: const BorderSide(color: Color(0xFF2563EB), width: 1.5),
                         ),
-                        prefixIcon: const Icon(Icons.vpn_key_rounded, size: 18, color: Color(0xFF2563EB)),
+                        prefixIcon: const Padding(
+                          padding: EdgeInsets.all(11),
+                          child: WatilloSvg('key', size: 17, color: Color(0xFF2563EB)),
+                        ),
                       ),
                     ),
                   ),
@@ -968,7 +1029,7 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
                       if (code.isNotEmpty) {
                         _verifyAndEnroll(code);
                       } else {
-                        _showError("Veuillez saisir votre code d'activation (ex: PPRO-302667).");
+                        _showError("Veuillez saisir votre code d'activation (ex: WTL-XXXX-XXXX-XXXX).");
                       }
                     },
                     style: ElevatedButton.styleFrom(
@@ -1353,7 +1414,7 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
                 });
               },
               child: Text(
-                _showTokenFallback ? "▲ Masquer la saisie par jeton direct" : "▼ Ou activer avec un Jeton Brut (ex: PPRO-302667)",
+                _showTokenFallback ? "▲ Masquer la saisie par jeton direct" : "▼ Ou activer avec un Code Clé (ex: WTL-XXXX-XXXX-XXXX)",
                 style: const TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold),
               ),
             ),
@@ -1366,9 +1427,10 @@ class _EnrollmentScreenState extends State<EnrollmentScreen> {
                 Expanded(
                   child: TextField(
                     controller: _tokenInputController,
+                    textCapitalization: TextCapitalization.characters,
                     style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w800, fontSize: 12),
                     decoration: InputDecoration(
-                      hintText: "PPRO-302667",
+                      hintText: "WTL-XXXX-XXXX-XXXX",
                       filled: true,
                       fillColor: const Color(0xFFF1F5F9),
                       isDense: true,
@@ -1848,7 +1910,7 @@ class _CameraScanScreenState extends State<_CameraScanScreen> with WidgetsBindin
                             controller: _inlineTokenController,
                             style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 1.2),
                             decoration: const InputDecoration(
-                              hintText: "PPRO-302667",
+                              hintText: "WTL-XXXX-XXXX-XXXX",
                               hintStyle: TextStyle(color: Colors.white24, fontSize: 12),
                               border: InputBorder.none,
                               isDense: true,

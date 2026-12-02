@@ -4,7 +4,7 @@ import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import { hashPasswordSha256, normalizeEmail } from '@/lib/auth-crypto';
+import { hashPasswordSha256, isValidEmail, normalizeEmail } from '@/lib/auth-crypto';
 import { resolveOrgPlan } from '@/lib/plans';
 import { WatilloLogo } from '@/components/watillo-logo';
 import { VipPunctualityCard } from '@/components/landing/VipPunctualityCard';
@@ -31,7 +31,13 @@ function LoginContent() {
     const cleanPass = password;
 
     if (!cleanId || !cleanPass) {
-      setError('Veuillez renseigner votre email professionnel (ou code entreprise) et votre mot de passe.');
+      setError('Veuillez renseigner votre email professionnel et votre mot de passe.');
+      setLoading(false);
+      return;
+    }
+
+    if (!isValidEmail(cleanId)) {
+      setError('Veuillez saisir une adresse email professionnelle valide (le code entreprise ne sert pas à se connecter).');
       setLoading(false);
       return;
     }
@@ -49,8 +55,7 @@ function LoginContent() {
 
       const matchedOrg = (orgs || []).find((o: any) => {
         const mgrEmail = normalizeEmail(o.security_config?.manager_email || '');
-        const orgCode = (o.org_code || '').toLowerCase().trim();
-        return mgrEmail === cleanId || orgCode === cleanId;
+        return mgrEmail === cleanId;
       });
 
       if (!matchedOrg) {
@@ -61,13 +66,11 @@ function LoginContent() {
             event_type: 'LOGIN_FAILED',
             severity: 'WARNING',
             actor_identifier: cleanId,
-            details: { reason: 'Identifiant ou code entreprise introuvable' },
+            details: { reason: 'Email dirigeant introuvable' },
           }),
         }).catch(() => {});
 
-        setError(
-          'Compte entreprise introuvable. Vérifiez votre email professionnel ou votre code établissement.'
-        );
+        setError('Aucun compte dirigeant trouvé pour cet email professionnel.');
         setLoading(false);
         return;
       }
@@ -245,18 +248,18 @@ function LoginContent() {
             <form onSubmit={handleLogin} className="space-y-5">
               <div>
                 <label htmlFor="login-id" className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Email professionnel ou Code Entreprise
+                  Email professionnel
                 </label>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                   <input
                     id="login-id"
-                    type="text"
+                    type="email"
                     required
-                    autoComplete="username"
+                    autoComplete="email"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="Ex: direction@baroubagroup.com ou ORG-..."
+                    placeholder="Ex: direction@baroubagroup.com"
                     className="w-full bg-[#F8FAFC] hover:bg-white focus:bg-white border border-slate-200 text-slate-900 rounded-2xl pl-10 pr-4 py-3 text-sm font-semibold focus:outline-none focus:border-[#1D4ED8] focus:ring-4 focus:ring-blue-500/10 transition placeholder-slate-400"
                   />
                 </div>

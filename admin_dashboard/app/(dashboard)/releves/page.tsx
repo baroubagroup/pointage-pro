@@ -22,7 +22,6 @@ import {
   X,
   FileText,
   BadgeCheck,
-  Sparkles,
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
@@ -52,10 +51,31 @@ interface AttendanceRecord {
 type SortField = 'name' | 'actualHours' | 'overtimeHours' | 'totalLateMinutes' | 'attendanceRate';
 type SortOrder = 'asc' | 'desc';
 
+interface PeriodChoice {
+  label: string;
+  month: number | null;
+  year: number | null;
+  isWeek?: boolean;
+}
+
+function buildPeriodOptions(): PeriodChoice[] {
+  const now = new Date();
+  const options: PeriodChoice[] = [];
+  for (let i = 0; i < 4; i++) {
+    const dt = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const raw = dt.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+    const label = raw.charAt(0).toUpperCase() + raw.slice(1);
+    options.push({ label, month: dt.getMonth(), year: dt.getFullYear() });
+  }
+  options.push({ label: '7 derniers jours', month: null, year: null, isWeek: true });
+  return options;
+}
+
 export default function RelevesPage() {
+  const periodOptions = useMemo(() => buildPeriodOptions(), []);
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(false);
-  const [period, setPeriod] = useState('Novembre 2026');
+  const [period, setPeriod] = useState<string>(() => buildPeriodOptions()[0].label);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDept, setSelectedDept] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OVERTIME' | 'LATE' | 'PERFECT'>('ALL');
@@ -95,13 +115,17 @@ export default function RelevesPage() {
       const supabase = createClient();
       const activeOrgId = typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null;
 
-      let orgQuery = supabase.from('pointage_organizations').select('id, name, security_config');
-      if (activeOrgId) {
-        orgQuery = orgQuery.eq('id', activeOrgId);
-      } else {
-        orgQuery = orgQuery.order('created_at', { ascending: false }).limit(1);
+      if (!activeOrgId) {
+        setRecords([]);
+        setLoading(false);
+        return;
       }
-      const { data: orgData } = await orgQuery.maybeSingle();
+
+      const { data: orgData } = await supabase
+        .from('pointage_organizations')
+        .select('id, name, security_config')
+        .eq('id', activeOrgId)
+        .maybeSingle();
       const resolvedOrgId = orgData?.id || activeOrgId;
       const sc = orgData?.security_config && typeof orgData.security_config === 'object' ? orgData.security_config : {};
       const dayOverridesMap: Record<string, Record<string, any>> = sc.schedule_day_overrides || {};
@@ -109,27 +133,32 @@ export default function RelevesPage() {
       if (orgHolidaysList.length > 0) setHolidays(orgHolidaysList);
       const holidayDateSet = new Set(orgHolidaysList.map((h: any) => h.date));
 
-      let empQuery = supabase
-        .from('pointage_employees')
-        .select('*, pointage_establishments(name)')
-        .eq('is_active', true)
-        .order('full_name');
-      if (resolvedOrgId) empQuery = empQuery.eq('org_id', resolvedOrgId);
-
-      let schedQuery = supabase.from('pointage_schedules').select('*').eq('is_active', true);
-      if (resolvedOrgId) schedQuery = schedQuery.eq('org_id', resolvedOrgId);
-
-      let logsQuery = supabase
-        .from('pointage_logs')
-        .select('employee_id, punch_type, status, flag_reasons, recorded_at_utc')
-        .order('recorded_at_utc', { ascending: true });
-      if (resolvedOrgId) logsQuery = logsQuery.eq('org_id', resolvedOrgId);
-
-      const [{ data: emps }, { data: scheds }, { data: logs }] = await Promise.all([
-        empQuery,
-        schedQuery,
-        logsQuery
+      const [{ data: emps }, { data: scheds }, { data: rawLogs }] = await Promise.all([
+        supabase
+          .from('pointage_employees')
+          .select('*, pointage_establishments(name)')
+          .eq('org_id', resolvedOrgId)
+          .eq('is_active', true)
+          .order('full_name'),
+        supabase.from('pointage_schedules').select('*').eq('org_id', resolvedOrgId).eq('is_active', true),
+        supabase
+          .from('pointage_logs')
+          .select('employee_id, punch_type, status, flag_reasons, recorded_at_utc')
+          .eq('org_id', resolvedOrgId)
+          .order('recorded_at_utc', { ascending: true })
       ]);
+
+      const chosenPeriod = periodOptions.find((p) => p.label === period) || periodOptions[0];
+      const nowMs = Date.now();
+      const logs = (rawLogs || []).filter((l: any) => {
+        const dt = new Date(l.recorded_at_utc);
+        if (Number.isNaN(dt.getTime())) return false;
+        if (chosenPeriod.isWeek) {
+          const diff = nowMs - dt.getTime();
+          return diff >= 0 && diff <= 7 * 86400000;
+        }
+        return dt.getMonth() === chosenPeriod.month && dt.getFullYear() === chosenPeriod.year;
+      });
 
       if (emps && emps.length > 0) {
         const mapped: AttendanceRecord[] = emps.map((e: any, idx: number) => {
@@ -213,7 +242,7 @@ export default function RelevesPage() {
             matricule: e.employee_matricule || `OUA-2026-${String(idx + 1).padStart(3, '0')}`,
             role: e.role === 'EMPLOYEE' ? 'Collaborateur' : (e.role || 'Collaborateur'),
             department: e.department || (idx % 2 === 0 ? 'Opérations & Terrain' : 'Administration & Direction'),
-            site: e.pointage_establishments?.name || 'Siège Principal Ouagadougou',
+            site: e.pointage_establishments?.name || 'Site Principal',
             plannedHours: plannedH,
             actualHours: actualH,
             overtimeHours: overtime,
@@ -250,7 +279,7 @@ export default function RelevesPage() {
         } catch {}
       }
     }
-  }, []);
+  }, [period]);
 
   const departments = useMemo(() => {
     return Array.from(new Set(records.map(r => r.department).filter(Boolean)));
@@ -522,10 +551,11 @@ export default function RelevesPage() {
                 onChange={(e) => setPeriod(e.target.value)}
                 className="bg-transparent border-none text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
               >
-                <option value="Novembre 2026">Novembre 2026</option>
-                <option value="Octobre 2026">Octobre 2026</option>
-                <option value="Septembre 2026">Septembre 2026</option>
-                <option value="Semaine en cours">Semaine en cours</option>
+                {periodOptions.map((opt) => (
+                  <option key={opt.label} value={opt.label}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>

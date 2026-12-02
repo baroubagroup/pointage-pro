@@ -2,21 +2,15 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { 
-  Search, 
-  Bell, 
-  X, 
-  Clock, 
-  CheckCircle2, 
-  AlertTriangle, 
-  ShieldAlert, 
-  User, 
-  MapPin, 
+import {
+  Search,
+  Bell,
+  X,
+  User,
   ArrowRight,
-  ExternalLink,
   ChevronRight,
-  Sparkles,
-  Command
+  Command,
+  Inbox,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 
@@ -37,124 +31,131 @@ interface SearchResult {
 export function Header({ title, subtitle, actionButton }: HeaderProps) {
   const router = useRouter();
 
-  // Search & Command Palette State
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Notification Drawer State
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [recentEvents, setRecentEvents] = useState<any[]>([]);
-
-  // Horloge en direct
   const [currentTime, setCurrentTime] = useState<string>('');
 
-  useEffect(() => {
-    const fetchRecentEvents = async () => {
-      try {
-        const supabase = createClient();
-        const activeOrgId = typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null;
+  const fetchRecentEvents = async () => {
+    try {
+      const supabase = createClient();
+      const activeOrgId =
+        typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null;
+      if (!activeOrgId) {
+        setRecentEvents([]);
+        setUnreadCount(0);
+        return;
+      }
 
-        // 1. Justifications réelles filtrées par organisation
-        let justifsQuery = supabase
+      const [justifsRes, logsRes] = await Promise.all([
+        supabase
           .from('pointage_justifications')
           .select('*, pointage_employees(full_name)')
+          .eq('org_id', activeOrgId)
           .order('created_at', { ascending: false })
-          .limit(2);
-
-        if (activeOrgId) {
-          justifsQuery = justifsQuery.eq('org_id', activeOrgId);
-        }
-        const { data: justifs } = await justifsQuery;
-
-        // 2. Derniers pointages réels filtrés par organisation
-        let logsQuery = supabase
+          .limit(3),
+        supabase
           .from('pointage_logs')
           .select('*, pointage_employees(full_name, role)')
+          .eq('org_id', activeOrgId)
           .order('recorded_at_utc', { ascending: false })
-          .limit(3);
+          .limit(4),
+      ]);
 
-        if (activeOrgId) {
-          logsQuery = logsQuery.eq('org_id', activeOrgId);
-        }
-        const { data: logs } = await logsQuery;
+      const justifs = justifsRes.data;
+      const logs = logsRes.data;
+      const events: any[] = [];
+      let unread = 0;
 
-        const events: any[] = [];
-        let unread = 0;
+      const formatNotificationTime = (date: Date): string => {
+        const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
+        if (diffSec < 60) return "À l'instant";
+        const diffMin = Math.floor(diffSec / 60);
+        if (diffMin < 60) return `Il y a ${diffMin} min`;
+        const diffHours = Math.floor(diffMin / 60);
+        if (diffHours < 24) return `Il y a ${diffHours}h`;
+        const diffDays = Math.floor(diffHours / 24);
+        return `Il y a ${diffDays}j`;
+      };
 
-        const formatNotificationTime = (date: Date): string => {
-          const diffSec = Math.floor((Date.now() - date.getTime()) / 1000);
-          if (diffSec < 60) return "À l'instant";
-          const diffMin = Math.floor(diffSec / 60);
-          if (diffMin < 60) return `Il y a ${diffMin} min`;
-          const diffHours = Math.floor(diffMin / 60);
-          if (diffHours < 24) return `Il y a ${diffHours}h`;
-          const diffDays = Math.floor(diffHours / 24);
-          return `Il y a ${diffDays}j`;
-        };
-
-        if (justifs && justifs.length > 0) {
-          justifs.forEach((j: any) => {
-            const timeAgo = formatNotificationTime(new Date(j.created_at));
-            const isPending = j.status === 'PENDING';
-            if (isPending) unread++;
-            events.push({
-              id: `j-${j.id}`,
-              title: isPending ? 'Justification en attente' : `Justification ${j.status === 'APPROVED' ? 'Approuvée' : 'Rejetée'}`,
-              desc: `${j.pointage_employees?.full_name || 'Collaborateur'} : ${j.reason_text || 'Déclaration mobile'}`,
-              time: timeAgo,
-              type: isPending ? 'warning' : 'info',
-              href: '/justifications'
-            });
+      if (justifs && justifs.length > 0) {
+        justifs.forEach((j: any) => {
+          const timeAgo = formatNotificationTime(new Date(j.created_at));
+          const isPending = j.status === 'PENDING';
+          if (isPending) unread++;
+          events.push({
+            id: `j-${j.id}`,
+            title: isPending
+              ? 'Justification en attente'
+              : `Justification ${j.status === 'APPROVED' ? 'Approuvée' : 'Rejetée'}`,
+            desc: `${j.pointage_employees?.full_name || 'Collaborateur'} : ${j.reason_text || 'Déclaration mobile'}`,
+            time: timeAgo,
+            type: isPending ? 'warning' : 'info',
+            href: '/justifications',
           });
-        }
-
-        if (logs && logs.length > 0) {
-          logs.forEach((l: any) => {
-            const timeAgo = formatNotificationTime(new Date(l.recorded_at_utc || l.created_at));
-            const pType = (l.punch_type || 'CHECK_IN').toUpperCase();
-            events.push({
-              id: `l-${l.id}`,
-              title: 'Pointage certifié',
-              desc: `${l.pointage_employees?.full_name || 'Collaborateur'} • ${pType} (${Math.round(l.distance_to_site_meters || 0)}m WGS84)`,
-              time: timeAgo,
-              type: 'success',
-              href: '/dashboard'
-            });
-          });
-        }
-
-        if (events.length > 0) {
-          setRecentEvents(events);
-          setUnreadCount(unread);
-        }
-      } catch (err) {
-        console.warn('Recent events fetch error:', err);
+        });
       }
-    };
 
+      if (logs && logs.length > 0) {
+        logs.forEach((l: any) => {
+          const timeAgo = formatNotificationTime(new Date(l.recorded_at_utc || l.created_at));
+          const rawType = (l.punch_type || 'CHECK_IN').toUpperCase();
+          const labelType =
+            rawType.includes('OUT') ? 'Départ' : rawType.includes('BREAK') ? 'Pause' : 'Arrivée';
+          events.push({
+            id: `l-${l.id}`,
+            title: `Pointage ${labelType}`,
+            desc: `${l.pointage_employees?.full_name || 'Collaborateur'} (${Math.round(
+              l.distance_to_site_meters || 0
+            )}m du site)`,
+            time: timeAgo,
+            type: 'success',
+            href: '/pointages',
+          });
+        });
+      }
+
+      setRecentEvents(events);
+      setUnreadCount(unread);
+    } catch (err) {
+      console.warn('Recent events fetch error:', err);
+    }
+  };
+
+  useEffect(() => {
     fetchRecentEvents();
+    const onOrgUpdated = () => fetchRecentEvents();
+    window.addEventListener('pointage_org_updated', onOrgUpdated);
+    return () => window.removeEventListener('pointage_org_updated', onOrgUpdated);
   }, []);
 
   useEffect(() => {
     const updateTime = () => {
       const now = new Date();
-      setCurrentTime(now.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' UTC');
+      setCurrentTime(
+        now.toLocaleTimeString('fr-FR', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        })
+      );
     };
     updateTime();
     const interval = setInterval(updateTime, 1000);
     return () => clearInterval(interval);
   }, []);
 
-  // Raccourci Clavier Ctrl + K / Cmd + K
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
         e.preventDefault();
-        setIsSearchOpen(prev => !prev);
+        setIsSearchOpen((prev) => !prev);
       } else if (e.key === 'Escape') {
         setIsSearchOpen(false);
         setIsDrawerOpen(false);
@@ -164,7 +165,6 @@ export function Header({ title, subtitle, actionButton }: HeaderProps) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Focus sur l'input quand la palette s'ouvre
   useEffect(() => {
     if (isSearchOpen) {
       setTimeout(() => searchInputRef.current?.focus(), 50);
@@ -174,18 +174,55 @@ export function Header({ title, subtitle, actionButton }: HeaderProps) {
     }
   }, [isSearchOpen]);
 
-  // Recherche dynamique des employés & pages
   useEffect(() => {
-    const currentOrgCode = (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_code') : null) || 'Gouvernance';
+    const currentOrgCode =
+      (typeof window !== 'undefined' ? localStorage.getItem('pointage_org_code') : null) ||
+      'Entreprise';
 
     if (!searchQuery.trim()) {
       setSearchResults([
-        { id: 'p-1', title: 'Supervision Cockpit', subtitle: 'Synthèse des présences et indicateurs', type: 'page', href: '/dashboard' },
-        { id: 'p-2', title: 'Journal des Pointages', subtitle: 'Registre d\'audit WGS84 et historique complet', type: 'page', href: '/pointages' },
-        { id: 'p-3', title: 'Personnel & Effectif', subtitle: 'Gestion de l\'effectif et imports en masse', type: 'page', href: '/employes' },
-        { id: 'p-4', title: 'Relevé d\'Assiduité & Paie', subtitle: 'Export Excel et calcul des heures supp', type: 'page', href: '/releves' },
-        { id: 'p-5', title: 'Sites & Périmètres Géofencing', subtitle: 'Périmètres satellite WGS84 et box Wi-Fi', type: 'page', href: '/parametres?tab=sites' },
-        { id: 'p-6', title: 'Paramètres & Hub Système', subtitle: `Code établissement (${currentOrgCode}) et règles`, type: 'page', href: '/parametres' }
+        {
+          id: 'p-1',
+          title: 'Cockpit Direction',
+          subtitle: 'Synthèse des présences et indicateurs du jour',
+          type: 'page',
+          href: '/dashboard',
+        },
+        {
+          id: 'p-2',
+          title: 'Journal des Pointages',
+          subtitle: 'Historique complet et export Excel',
+          type: 'page',
+          href: '/pointages',
+        },
+        {
+          id: 'p-3',
+          title: 'Personnel & Effectif',
+          subtitle: 'Gestion des collaborateurs et quotas',
+          type: 'page',
+          href: '/employes',
+        },
+        {
+          id: 'p-4',
+          title: 'Relevés & Paie RH',
+          subtitle: 'Feuilles d’heures mensuelles et retards',
+          type: 'page',
+          href: '/releves',
+        },
+        {
+          id: 'p-5',
+          title: 'Sites & Périmètres Géofencing',
+          subtitle: 'Zones GPS et Wi-Fi de bâtiment',
+          type: 'page',
+          href: '/parametres?tab=sites',
+        },
+        {
+          id: 'p-6',
+          title: 'Paramètres & Hub',
+          subtitle: `Configuration générale (${currentOrgCode})`,
+          type: 'page',
+          href: '/parametres',
+        },
       ]);
       return;
     }
@@ -196,39 +233,40 @@ export function Header({ title, subtitle, actionButton }: HeaderProps) {
     const timer = setTimeout(async () => {
       try {
         const supabase = createClient();
-        const activeOrgId = typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null;
-        let empSearchQuery = supabase
-          .from('pointage_employees')
-          .select('id, full_name, employee_matricule, role, department')
-          .or(`full_name.ilike.%${query}%,employee_matricule.ilike.%${query}%,department.ilike.%${query}%`)
-          .limit(8);
+        const activeOrgId =
+          typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null;
+        let results: SearchResult[] = [];
 
         if (activeOrgId) {
-          empSearchQuery = empSearchQuery.eq('org_id', activeOrgId);
-        }
-        const { data: emps } = await empSearchQuery;
+          const { data: emps } = await supabase
+            .from('pointage_employees')
+            .select('id, full_name, employee_matricule, role, department')
+            .eq('org_id', activeOrgId)
+            .or(
+              `full_name.ilike.%${query}%,employee_matricule.ilike.%${query}%,department.ilike.%${query}%`
+            )
+            .limit(8);
 
-        const results: SearchResult[] = [];
-
-        if (emps && emps.length > 0) {
-          emps.forEach((emp: any) => {
-            results.push({
+          if (emps && emps.length > 0) {
+            results = emps.map((emp: any) => ({
               id: emp.id,
               title: emp.full_name,
-              subtitle: `Matricule : ${emp.employee_matricule || 'N/A'} • ${emp.department || emp.role || 'Collaborateur'}`,
+              subtitle: `Matricule : ${emp.employee_matricule || 'N/A'} • ${
+                emp.department || emp.role || 'Collaborateur'
+              }`,
               type: 'employee',
-              href: `/employes`
-            });
-          });
+              href: '/employes',
+            }));
+          }
         }
 
-        // Pages correspondantes
         const pages = [
-          { title: 'Supervision Live', subtitle: 'Tableau de bord', href: '/dashboard' },
+          { title: 'Cockpit Direction', subtitle: 'Tableau de bord', href: '/dashboard' },
           { title: 'Employés & Enrôlement', subtitle: 'Effectif', href: '/employes' },
-          { title: 'Justifications de Retard', subtitle: 'Arbitrage', href: '/justifications' },
-          { title: 'Relevé d\'Assiduité', subtitle: 'Rapports et paie', href: '/releves' },
-          { title: 'Sites & Géofencing', subtitle: 'Périmètre GPS', href: '/sites' }
+          { title: 'Classement & VIP', subtitle: 'Scores & Barème', href: '/classement' },
+          { title: 'Justifications & Congés', subtitle: 'Arbitrage RH', href: '/justifications' },
+          { title: 'Relevés & Paie RH', subtitle: 'Rapports et export', href: '/releves' },
+          { title: 'Sites & Géofencing', subtitle: 'Périmètre GPS / Wi-Fi', href: '/parametres?tab=sites' },
         ];
 
         pages.forEach((p, idx) => {
@@ -238,7 +276,7 @@ export function Header({ title, subtitle, actionButton }: HeaderProps) {
               title: p.title,
               subtitle: p.subtitle,
               type: 'page',
-              href: p.href
+              href: p.href,
             });
           }
         });
@@ -261,106 +299,93 @@ export function Header({ title, subtitle, actionButton }: HeaderProps) {
 
   return (
     <>
-      <header className="bg-white border-b border-slate-200/80 px-6 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xs sticky top-0 z-30">
-        
-        {/* Titre & Sous-titre de la Page */}
-        <div className="flex items-center space-x-3">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-lg font-black text-slate-900 tracking-tight leading-tight">{title}</h2>
-              <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-bold border border-blue-200/60 uppercase tracking-wider">
-                SaaS Enterprise
-              </span>
-            </div>
-            {subtitle && (
-              <p className="text-xs text-slate-500 font-medium mt-0.5 leading-snug">{subtitle}</p>
-            )}
-          </div>
+      {/* En-tête flush edge-to-edge aligné sur la barre latérale */}
+      <header className="-mx-4 -mt-4 sm:-mx-7 sm:-mt-7 mb-6 bg-white/95 backdrop-blur-xl border-b border-slate-200/80 px-4 sm:px-7 py-3.5 sm:py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-2xs md:sticky md:top-0 z-30">
+        <div className="min-w-0">
+          <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight leading-tight truncate">
+            {title}
+          </h2>
+          {subtitle && (
+            <p className="text-xs text-slate-500 font-medium mt-0.5 leading-snug line-clamp-1">
+              {subtitle}
+            </p>
+          )}
         </div>
 
-        {/* Barre d'Outils Universelle : Recherche + Actions + Notifications + Horloge UTC */}
-        <div className="flex items-center flex-wrap gap-2.5">
-          
-          {/* 1. Déclencheur Recherche Globale Ctrl + K */}
+        <div className="flex items-center flex-wrap gap-2 shrink-0">
+          {actionButton}
+
           <button
             type="button"
             onClick={() => setIsSearchOpen(true)}
-            className="flex items-center gap-2 bg-slate-50 hover:bg-slate-100/90 text-slate-500 hover:text-slate-800 text-xs px-3 py-2 rounded-xl border border-slate-200 transition shadow-xs group"
-            title="Rechercher partout (Ctrl + K)"
+            className="flex items-center gap-2 bg-[#F4F7FD] hover:bg-blue-50/80 text-slate-600 hover:text-slate-900 text-xs px-3 py-2 rounded-xl border border-slate-200/90 transition cursor-pointer group"
+            title="Rechercher un collaborateur ou une page (Ctrl + K)"
           >
-            <Search className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 transition" />
-            <span className="font-medium hidden sm:inline">Rechercher...</span>
-            <kbd className="hidden lg:inline-flex items-center gap-0.5 bg-white border border-slate-200 text-slate-400 text-[10px] font-mono px-1.5 py-0.5 rounded shadow-2xs">
+            <Search className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#1D4ED8] transition" />
+            <span className="font-semibold hidden sm:inline">Rechercher</span>
+            <kbd className="hidden xl:inline-flex items-center gap-0.5 bg-white border border-slate-200 text-slate-400 text-[10px] font-mono px-1.5 py-0.5 rounded">
               Ctrl K
             </kbd>
           </button>
 
-          {/* 2. Slot pour les boutons d'action spécifiques de chaque page */}
-          {actionButton}
-
-          {/* 3. Cloche de Notifications avec Badge Animé */}
           <button
             type="button"
             onClick={() => {
-              setIsDrawerOpen(prev => !prev);
+              setIsDrawerOpen((prev) => !prev);
               setUnreadCount(0);
             }}
-            className="relative p-2 text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition shadow-xs"
-            title="Centre de notifications et alertes en direct"
+            className="relative p-2 text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200/90 rounded-xl transition cursor-pointer"
+            title="Activité & notifications en direct"
           >
             <Bell className="w-4 h-4" />
             {unreadCount > 0 && (
-              <span className="absolute -top-1 -right-1 w-4 h-4 bg-red-600 text-white text-[10px] font-black rounded-full flex items-center justify-center animate-bounce shadow-xs">
+              <span className="absolute -top-1 -right-1 w-4 h-4 bg-rose-600 text-white text-[10px] font-black rounded-full flex items-center justify-center">
                 {unreadCount}
               </span>
             )}
           </button>
 
-          {/* 4. Horloge Atomique Satellite UTC */}
-          <div className="hidden sm:flex items-center space-x-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200/80 shadow-2xs">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+          <div className="hidden sm:flex items-center space-x-2 bg-[#F4F7FD] px-3 py-2 rounded-xl border border-slate-200/80">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
             <span className="text-xs font-mono font-bold text-slate-800">
-              {currentTime || 'En direct UTC'}
+              {currentTime || '--:--:--'}
             </span>
           </div>
         </div>
       </header>
 
-      {/* ==================== COMMAND PALETTE (MODAL RECHERCHE GLOBALE) ==================== */}
+      {/* ==================== RECHERCHE GLOBALE ==================== */}
       {isSearchOpen && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 p-4 bg-slate-950/60 backdrop-blur-sm">
           <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden flex flex-col">
-            
-            {/* Input de recherche */}
-            <div className="p-4 border-b border-slate-100 flex items-center gap-3 bg-slate-50/50">
-              <Search className="w-5 h-5 text-blue-600 shrink-0" />
+            <div className="p-4 border-b border-slate-100 flex items-center gap-3 bg-slate-50/70">
+              <Search className="w-5 h-5 text-[#1D4ED8] shrink-0" />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tapez un nom, matricule (ex: MAT-2026-001) ou une page..."
+                placeholder="Rechercher un collaborateur, matricule ou module..."
                 className="w-full bg-transparent text-sm text-slate-900 placeholder-slate-400 focus:outline-none font-medium"
               />
               <button
                 type="button"
                 onClick={() => setIsSearchOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200/50 transition"
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200/50 transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Résultats de recherche */}
             <div className="max-h-80 overflow-y-auto p-3 space-y-1">
               {isSearching ? (
                 <div className="py-8 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
-                  <div className="w-3.5 h-3.5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+                  <div className="w-3.5 h-3.5 border-2 border-[#1D4ED8] border-t-transparent rounded-full animate-spin" />
                   <span>Recherche en cours...</span>
                 </div>
               ) : searchResults.length === 0 ? (
                 <div className="py-8 text-center text-xs text-slate-400">
-                  Aucun résultat trouvé pour « {searchQuery} »
+                  Aucun résultat pour « {searchQuery} »
                 </div>
               ) : (
                 searchResults.map((item) => (
@@ -370,107 +395,121 @@ export function Header({ title, subtitle, actionButton }: HeaderProps) {
                     className="flex items-center justify-between p-3 rounded-xl hover:bg-blue-50/70 cursor-pointer transition group"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                        item.type === 'employee' ? 'bg-indigo-100 text-indigo-600' : 'bg-slate-100 text-slate-600'
-                      }`}>
-                        {item.type === 'employee' ? <User className="w-4 h-4" /> : <Command className="w-4 h-4" />}
+                      <div
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                          item.type === 'employee'
+                            ? 'bg-blue-100 text-[#1D4ED8]'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {item.type === 'employee' ? (
+                          <User className="w-4 h-4" />
+                        ) : (
+                          <Command className="w-4 h-4" />
+                        )}
                       </div>
                       <div className="truncate">
-                        <div className="text-xs font-bold text-slate-800 group-hover:text-blue-700 transition">
+                        <div className="text-xs font-bold text-slate-900 group-hover:text-[#1D4ED8] transition">
                           {item.title}
                         </div>
-                        <div className="text-[11px] text-slate-400 truncate">
-                          {item.subtitle}
-                        </div>
+                        <div className="text-[11px] text-slate-400 truncate">{item.subtitle}</div>
                       </div>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-blue-600 group-hover:translate-x-0.5 transition shrink-0" />
+                    <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#1D4ED8] transition shrink-0" />
                   </div>
                 ))
               )}
             </div>
 
-            {/* Pied de palette */}
             <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
-              <span className="flex items-center gap-1.5">
-                <kbd className="bg-white px-1.5 py-0.5 rounded border border-slate-200 font-mono text-[10px]">Esc</kbd>
-                pour fermer
-              </span>
-              <span>Recherche universelle temps réel</span>
+              <span>Échap pour fermer</span>
+              <span>Navigation rapide Watillo</span>
             </div>
           </div>
         </div>
       )}
 
-      {/* ==================== ACTIVITY NOTIFICATION DRAWER ==================== */}
+      {/* ==================== VOLET D'ACTIVITÉ EN DIRECT ==================== */}
       {isDrawerOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30 backdrop-blur-2xs animate-fade-in">
-          <div className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col border-l border-slate-200 animate-slide-in-right">
-            
-            {/* En-tête du volet */}
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+        <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/40 backdrop-blur-2xs">
+          <div className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col border-l border-slate-200">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-[#F4F7FD]">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center">
+                <div className="w-9 h-9 rounded-xl bg-blue-100 text-[#1D4ED8] flex items-center justify-center">
                   <Bell className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-sm text-slate-900">Centre d'Activité Live</h3>
-                  <p className="text-[11px] text-slate-500">Flux d'événements et alertes de présence</p>
+                  <h3 className="font-black text-sm text-slate-900">Activité en Direct</h3>
+                  <p className="text-[11px] text-slate-500">Pointages &amp; justifications récentes</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setIsDrawerOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-full hover:bg-slate-200/50 transition"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full hover:bg-slate-200/60 transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Liste des événements */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
-              {recentEvents.map((evt) => (
-                <div
-                  key={evt.id}
-                  onClick={() => {
-                    setIsDrawerOpen(false);
-                    router.push(evt.href);
-                  }}
-                  className="p-3.5 rounded-2xl border border-slate-200/80 hover:border-blue-300 hover:shadow-xs transition cursor-pointer bg-white"
-                >
-                  <div className="flex items-start justify-between gap-2 mb-1">
-                    <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
-                      evt.type === 'warning' ? 'bg-amber-100 text-amber-800' :
-                      evt.type === 'success' ? 'bg-emerald-100 text-emerald-800' :
-                      'bg-blue-100 text-blue-800'
-                    }`}>
-                      {evt.title}
-                    </span>
-                    <span className="text-[10px] text-slate-400 font-medium">{evt.time}</span>
+              {recentEvents.length === 0 ? (
+                <div className="py-16 px-6 text-center space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                    <Inbox className="w-6 h-6" />
                   </div>
-                  <p className="text-xs text-slate-700 font-semibold leading-relaxed mt-1">
-                    {evt.desc}
+                  <p className="text-sm font-bold text-slate-800">Aucune notification pour le moment</p>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Les arrivées de votre équipe et les demandes de justification apparaîtront ici en temps réel.
                   </p>
-                  <div className="mt-2 flex items-center gap-1 text-[11px] text-blue-600 font-bold hover:underline">
-                    <span>Voir le détail</span>
-                    <ArrowRight className="w-3 h-3" />
-                  </div>
                 </div>
-              ))}
+              ) : (
+                recentEvents.map((evt) => (
+                  <div
+                    key={evt.id}
+                    onClick={() => {
+                      setIsDrawerOpen(false);
+                      router.push(evt.href);
+                    }}
+                    className="p-3.5 rounded-2xl border border-slate-200/80 hover:border-blue-300 hover:shadow-xs transition cursor-pointer bg-white"
+                  >
+                    <div className="flex items-start justify-between gap-2 mb-1">
+                      <span
+                        className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                          evt.type === 'warning'
+                            ? 'bg-amber-100 text-amber-800'
+                            : evt.type === 'success'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-blue-100 text-blue-800'
+                        }`}
+                      >
+                        {evt.title}
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-medium">{evt.time}</span>
+                    </div>
+                    <p className="text-xs text-slate-700 font-semibold leading-relaxed mt-1">
+                      {evt.desc}
+                    </p>
+                    <div className="mt-2 flex items-center gap-1 text-[11px] text-[#1D4ED8] font-bold">
+                      <span>Consulter</span>
+                      <ArrowRight className="w-3 h-3" />
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
 
-            {/* Pied du volet */}
             <div className="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-between">
-              <span className="text-xs text-slate-500 font-medium">Synchronisation temps réel</span>
+              <span className="text-xs text-slate-500 font-medium">Temps réel activé</span>
               <button
                 type="button"
                 onClick={() => {
                   setIsDrawerOpen(false);
                   router.push('/justifications');
                 }}
-                className="text-xs font-bold text-blue-600 hover:text-blue-800 transition"
+                className="text-xs font-bold text-[#1D4ED8] hover:underline cursor-pointer"
               >
-                Toutes les justifications &rarr;
+                Voir les justifications &rarr;
               </button>
             </div>
           </div>

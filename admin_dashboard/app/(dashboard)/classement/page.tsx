@@ -13,6 +13,15 @@ import {
   Building2,
   Info,
   X,
+  Crown,
+  Zap,
+  CheckCircle2,
+  AlertTriangle,
+  Calendar,
+  Palmtree,
+  Target,
+  Timer,
+  CreditCard,
 } from 'lucide-react';
 
 type Period = 'week' | 'month' | 'year' | 'custom';
@@ -135,13 +144,29 @@ export default function ClassementPage() {
   const gradeBadge = (g: string) => {
     switch (g) {
       case 'Irréprochable':
-        return { label: '👑 Irréprochable', cls: 'bg-amber-100 text-amber-800 border-amber-300' };
+        return {
+          label: 'Irréprochable',
+          cls: 'bg-amber-100 text-amber-800 border-amber-300',
+          icon: <Crown className="w-3.5 h-3.5 text-amber-600" />,
+        };
       case 'Exemplaire':
-        return { label: '⚡ Exemplaire', cls: 'bg-sky-100 text-sky-800 border-sky-300' };
+        return {
+          label: 'Exemplaire',
+          cls: 'bg-sky-100 text-sky-800 border-sky-300',
+          icon: <Zap className="w-3.5 h-3.5 text-sky-600" />,
+        };
       case 'Régulier':
-        return { label: '✅ Régulier', cls: 'bg-emerald-100 text-emerald-800 border-emerald-300' };
+        return {
+          label: 'Régulier',
+          cls: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+          icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />,
+        };
       default:
-        return { label: '🚨 Hors cadence', cls: 'bg-rose-100 text-rose-800 border-rose-300' };
+        return {
+          label: 'Hors cadence',
+          cls: 'bg-rose-100 text-rose-800 border-rose-300',
+          icon: <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />,
+        };
     }
   };
 
@@ -268,11 +293,12 @@ export default function ClassementPage() {
               <button
                 key={p}
                 onClick={() => setPeriod(p)}
-                className={`px-3 py-1.5 rounded-xl border transition cursor-pointer ${
+                className={`px-3 py-1.5 rounded-xl border transition cursor-pointer inline-flex items-center gap-1.5 ${
                   period === p ? 'bg-blue-600 text-white border-blue-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                {p === 'week' ? 'Cette semaine' : p === 'month' ? 'Ce mois' : p === 'year' ? 'Année' : '📅 Période'}
+                {p === 'custom' && <Calendar className="w-3.5 h-3.5" />}
+                <span>{p === 'week' ? 'Cette semaine' : p === 'month' ? 'Ce mois' : p === 'year' ? 'Année' : 'Période'}</span>
               </button>
             ))}
             {period === 'custom' && (
@@ -307,21 +333,25 @@ export default function ClassementPage() {
         <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold pt-2 border-t border-slate-100">
           {(
             [
-              ['ALL', 'Tous', 'bg-slate-900 text-white border-slate-900'],
-              ['Irréprochable', '👑 Irréprochable', 'bg-amber-600 text-white border-amber-600'],
-              ['Exemplaire', '⚡ Exemplaire', 'bg-sky-600 text-white border-sky-600'],
-              ['Régulier', '✅ Régulier', 'bg-emerald-600 text-white border-emerald-600'],
-              ['Hors cadence', '🚨 Hors cadence', 'bg-rose-600 text-white border-rose-600'],
+              ['ALL', 'Tous', 'bg-slate-900 text-white border-slate-900', null],
+              ['Irréprochable', 'Irréprochable', 'bg-amber-600 text-white border-amber-600', 'crown'],
+              ['Exemplaire', 'Exemplaire', 'bg-sky-600 text-white border-sky-600', 'zap'],
+              ['Régulier', 'Régulier', 'bg-emerald-600 text-white border-emerald-600', 'check'],
+              ['Hors cadence', 'Hors cadence', 'bg-rose-600 text-white border-rose-600', 'alert'],
             ] as const
-          ).map(([key, label, activeCls]) => (
+          ).map(([key, label, activeCls, iconType]) => (
             <button
               key={key}
               onClick={() => setGradeFilter(key)}
-              className={`px-3 py-1.5 rounded-xl border transition cursor-pointer ${
+              className={`px-3 py-1.5 rounded-xl border transition cursor-pointer inline-flex items-center gap-1.5 ${
                 gradeFilter === key ? activeCls : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
               }`}
             >
-              {label} ({gradeCounts[key]})
+              {iconType === 'crown' && <Crown className="w-3.5 h-3.5" />}
+              {iconType === 'zap' && <Zap className="w-3.5 h-3.5" />}
+              {iconType === 'check' && <CheckCircle2 className="w-3.5 h-3.5" />}
+              {iconType === 'alert' && <AlertTriangle className="w-3.5 h-3.5" />}
+              <span>{label} ({gradeCounts[key]})</span>
             </button>
           ))}
         </div>
@@ -383,8 +413,13 @@ export default function ClassementPage() {
                           {emp.late_count} ret. ({emp.late_minutes}m)
                           {emp.justified_late_count > 0 && <span className="text-blue-600 font-semibold"> • {emp.justified_late_count} exc.</span>}
                         </div>
-                        <div className="text-[10.5px] text-slate-400">
-                          {emp.absence_hours}h abs.{emp.excused_leave_days > 0 ? ` • 🏖️ ${emp.excused_leave_days}j congé` : ''}
+                        <div className="text-[10.5px] text-slate-400 inline-flex items-center gap-1 flex-wrap">
+                          <span>{emp.absence_hours}h abs.</span>
+                          {emp.excused_leave_days > 0 && (
+                            <span className="inline-flex items-center gap-1 text-sky-600 font-semibold">
+                              • <Palmtree className="w-3 h-3" /> {emp.excused_leave_days}j congé
+                            </span>
+                          )}
                         </div>
                       </td>
                       {trackDeparture && (
@@ -415,8 +450,9 @@ export default function ClassementPage() {
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <span className={`inline-flex px-2.5 py-1 rounded-full border text-[11px] font-black ${g.cls}`}>
-                          {g.label}
+                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-black ${g.cls}`}>
+                          {g.icon}
+                          <span>{g.label}</span>
                         </span>
                       </td>
                     </tr>
@@ -445,20 +481,37 @@ export default function ClassementPage() {
               </button>
             </div>
             <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
-              <div className="font-black text-slate-900">🎯 Structure sur 100 🏆 (malus illimité)</div>
+              <div className="font-black text-slate-900 flex items-center gap-1.5">
+                <Target className="w-4 h-4 text-blue-600" />
+                <span className="inline-flex items-center gap-1">Structure sur 100 <Trophy className="w-3.5 h-3.5 text-amber-500" /> (malus illimité)</span>
+              </div>
               <p className="text-slate-600">85 pts sur la ponctualité aux créneaux suivis + 15 pts sur la présence. Les retards ou absences peuvent descendre sous 0.</p>
             </div>
             <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1">
-              <div className="font-black text-slate-900">⏱️ 3 Zones d&apos;arrivée le matin</div>
+              <div className="font-black text-slate-900 flex items-center gap-1.5">
+                <Timer className="w-4 h-4 text-emerald-600" />
+                <span>3 Zones d&apos;arrivée le matin</span>
+              </div>
               <p className="text-slate-700">Avant/à l&apos;heure = 100 % (+ départage des 100/100 par avance moyenne) • Tolérance = 80 % (0 retard RH) • Retard = 0 pt + malus par minute.</p>
             </div>
             <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 space-y-1">
-              <div className="font-black text-slate-900">🏖️ Congés validés &amp; Intégrité</div>
+              <div className="font-black text-slate-900 flex items-center gap-1.5">
+                <Palmtree className="w-4 h-4 text-sky-600" />
+                <span>Congés validés &amp; Intégrité</span>
+              </div>
               <p className="text-slate-700">Les congés/permissions validés sont retirés des jours attendus. Les retards justifiés restent tracés.</p>
             </div>
             <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 space-y-1">
-              <div className="font-black text-slate-900">💳 4 Cartes de Niveau</div>
-              <p className="text-slate-700">👑 Irréprochable (100 % &amp; 100) • ⚡ Exemplaire (≥ 90 %) • ✅ Régulier (≥ 75 %) • 🚨 Hors cadence (&lt; 75 %).</p>
+              <div className="font-black text-slate-900 flex items-center gap-1.5">
+                <CreditCard className="w-4 h-4 text-amber-600" />
+                <span>4 Cartes de Niveau</span>
+              </div>
+              <div className="text-slate-700 flex flex-wrap items-center gap-2 pt-0.5">
+                <span className="inline-flex items-center gap-1 font-semibold"><Crown className="w-3.5 h-3.5 text-amber-600" /> Irréprochable (100 % &amp; 100)</span>
+                <span className="inline-flex items-center gap-1 font-semibold"><Zap className="w-3.5 h-3.5 text-sky-600" /> Exemplaire (≥ 90 %)</span>
+                <span className="inline-flex items-center gap-1 font-semibold"><CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Régulier (≥ 75 %)</span>
+                <span className="inline-flex items-center gap-1 font-semibold"><AlertTriangle className="w-3.5 h-3.5 text-rose-600" /> Hors cadence (&lt; 75 %)</span>
+              </div>
             </div>
             <button onClick={() => setShowBaremeModal(false)} className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black cursor-pointer">
               J&apos;ai compris

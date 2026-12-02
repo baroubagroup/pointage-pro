@@ -142,16 +142,22 @@ class PushNotificationService {
     final bodyText = message.notification?.body ?? data['message']?.toString() ?? data['body']?.toString() ?? '';
     if (bodyText.trim().isEmpty) return;
 
-    // Filtrer si la notification est segmentée par IDs d'employés
+    // Filtrer si la notification est segmentée par IDs d'employés (support Multi-Entreprises)
     final rawTargets = data['target_employee_ids']?.toString().trim() ?? '';
     if (rawTargets.isNotEmpty) {
       try {
         final decoded = jsonDecode(rawTargets);
         if (decoded is List && decoded.isNotEmpty) {
-          final currentEmpId = await OfflineSyncService().getDeviceLockedEmployeeId();
-          if (currentEmpId != null &&
-              currentEmpId.isNotEmpty &&
-              !decoded.map((e) => e.toString()).contains(currentEmpId)) {
+          final targets = decoded.map((e) => e.toString()).toSet();
+          final memberships = await OfflineSyncService().getEmployeeMemberships();
+          final localIds = memberships.map((m) => m.id).toSet();
+          if (localIds.isEmpty) {
+            final currentEmpId = await OfflineSyncService().getDeviceLockedEmployeeId();
+            if (currentEmpId != null && currentEmpId.isNotEmpty) {
+              localIds.add(currentEmpId);
+            }
+          }
+          if (localIds.isNotEmpty && !localIds.any(targets.contains)) {
             return;
           }
         }
@@ -201,34 +207,27 @@ class PushNotificationService {
     try {
       final messaging = FirebaseMessaging.instance;
       await messaging.setAutoInitEnabled(true);
-      final newTopic = getOrgTopic(orgId);
-      final prevSavedTopic = await OfflineSyncService().getMetaValue('fcm_subscribed_topic');
-
-      if (prevSavedTopic != null && prevSavedTopic.isNotEmpty && prevSavedTopic != newTopic) {
-        await messaging.unsubscribeFromTopic(prevSavedTopic);
+      final memberships = await OfflineSyncService().getEmployeeMemberships();
+      final orgIdsToSub = <String>{orgId, ...memberships.map((m) => m.orgId).where((id) => id.isNotEmpty)};
+      for (final oid in orgIdsToSub) {
+        final topic = getOrgTopic(oid);
+        await messaging.subscribeToTopic(topic);
       }
-      if (_currentSubscribedTopic != null && _currentSubscribedTopic != newTopic) {
-        await messaging.unsubscribeFromTopic(_currentSubscribedTopic!);
-      }
-
-      await messaging.subscribeToTopic(newTopic);
-      _currentSubscribedTopic = newTopic;
-      await OfflineSyncService().setMetaValue('fcm_subscribed_topic', newTopic);
+      _currentSubscribedTopic = getOrgTopic(orgId);
+      await OfflineSyncService().setMetaValue('fcm_subscribed_topic', _currentSubscribedTopic!);
 
       // Abonnement au canal personnel pour recevoir les annonces segmentées & convocations de missions
       final cleanEmpId = (employeeId ?? '').trim();
+      final empIdsToSub = <String>{
+        if (cleanEmpId.isNotEmpty) cleanEmpId,
+        ...memberships.map((m) => m.id).where((id) => id.isNotEmpty),
+      };
+      for (final eid in empIdsToSub) {
+        await messaging.subscribeToTopic(getEmployeeTopic(eid));
+      }
       if (cleanEmpId.isNotEmpty) {
-        final newEmpTopic = getEmployeeTopic(cleanEmpId);
-        final prevSavedEmpTopic = await OfflineSyncService().getMetaValue('fcm_subscribed_emp_topic');
-        if (prevSavedEmpTopic != null && prevSavedEmpTopic.isNotEmpty && prevSavedEmpTopic != newEmpTopic) {
-          await messaging.unsubscribeFromTopic(prevSavedEmpTopic);
-        }
-        if (_currentSubscribedEmpTopic != null && _currentSubscribedEmpTopic != newEmpTopic) {
-          await messaging.unsubscribeFromTopic(_currentSubscribedEmpTopic!);
-        }
-        await messaging.subscribeToTopic(newEmpTopic);
-        _currentSubscribedEmpTopic = newEmpTopic;
-        await OfflineSyncService().setMetaValue('fcm_subscribed_emp_topic', newEmpTopic);
+        _currentSubscribedEmpTopic = getEmployeeTopic(cleanEmpId);
+        await OfflineSyncService().setMetaValue('fcm_subscribed_emp_topic', _currentSubscribedEmpTopic!);
       }
 
       // S'assure que l'appareil est bien enregistré auprès de FCM & autorisé en veille

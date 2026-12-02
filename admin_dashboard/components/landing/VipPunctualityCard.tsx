@@ -110,10 +110,11 @@ export function VipPunctualityCard({
 }) {
   const [showBareme, setShowBareme] = useState(false);
   const v = VIP_CARD_PRESETS[presetKey];
+  const uid = presetKey.replace(/[^a-zA-Z0-9]/g, '');
 
   return (
     <div
-      className={`vip-shimmer-sheen rounded-[24px] text-white border-[1.8px] shadow-2xl transition-all duration-300 ${
+      className={`vip-shimmer-sheen relative overflow-hidden rounded-[24px] text-white border-[1.8px] shadow-2xl transition-all duration-300 ${
         compact ? 'p-4 space-y-2.5' : 'p-5 space-y-3.5'
       }`}
       style={{
@@ -121,6 +122,45 @@ export function VipPunctualityCard({
         borderColor: v.border,
       }}
     >
+      {/* Texture tactile métal brossé, trame diagonale & filigrane biométrique Watillo */}
+      <svg
+        className="pointer-events-none absolute inset-0 w-full h-full"
+        viewBox="0 0 420 260"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <defs>
+          <pattern
+            id={`vip-weave-${uid}`}
+            width="10"
+            height="10"
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(35)"
+          >
+            <line x1="0" y1="0" x2="0" y2="10" stroke="rgba(255,255,255,0.055)" strokeWidth="1.1" />
+            <line x1="5" y1="0" x2="5" y2="10" stroke="rgba(0,0,0,0.22)" strokeWidth="1" />
+            <circle cx="2.5" cy="5" r="0.65" fill="rgba(255,255,255,0.045)" />
+          </pattern>
+          <radialGradient id={`vip-glint-${uid}`} cx="22%" cy="18%" r="70%">
+            <stop offset="0%" stopColor={v.accent} stopOpacity="0.22" />
+            <stop offset="55%" stopColor="#FFFFFF" stopOpacity="0.04" />
+            <stop offset="100%" stopColor="#000000" stopOpacity="0.24" />
+          </radialGradient>
+        </defs>
+        <rect width="420" height="260" fill={`url(#vip-weave-${uid})`} />
+        <rect width="420" height="260" fill={`url(#vip-glint-${uid})`} />
+        {/* Arcs guillochés filigrane Watillo côté droit */}
+        <g opacity="0.16" stroke={v.accent} fill="none" strokeLinecap="round">
+          <path d="M315 210 C315 160, 385 160, 385 210" strokeWidth="1.5" />
+          <path d="M300 212 C300 142, 400 142, 400 212" strokeWidth="1.2" />
+          <path d="M285 214 C285 124, 415 124, 415 214" strokeWidth="1" />
+          <path d="M330 208 C330 176, 370 176, 370 208" strokeWidth="1.6" />
+        </g>
+      </svg>
+      <div
+        className="pointer-events-none absolute inset-[5px] rounded-[19px] border border-white/10"
+        aria-hidden="true"
+      />
       {/* Ligne supérieure : Puce EMV métallique + Sans-contact NFC + Édition + Score /100 + Bouton ⓘ */}
       <div className="flex items-center justify-between gap-2 relative z-10">
         <div className="flex items-center gap-2 min-w-0">

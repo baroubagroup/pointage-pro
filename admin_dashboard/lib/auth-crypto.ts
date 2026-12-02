@@ -72,3 +72,21 @@ export function generateCanonicalOrgCode(orgName: string): string {
   }
   return `ORG-${initials}-${entropy}`;
 }
+
+export function generateSecureEnrollmentToken(): string {
+  const charset = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  let raw = '';
+  const webCrypto = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+  if (webCrypto && typeof webCrypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(12);
+    webCrypto.getRandomValues(bytes);
+    for (let i = 0; i < 12; i++) {
+      raw += charset[bytes[i] % charset.length];
+    }
+  } else {
+    for (let i = 0; i < 12; i++) {
+      raw += charset[Math.floor(Math.random() * charset.length)];
+    }
+  }
+  return `WTL-${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+}

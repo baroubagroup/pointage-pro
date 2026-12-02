@@ -6,11 +6,13 @@ import '../services/face_recognition_service.dart';
 import '../services/offline_sync_service.dart';
 import '../services/update_service.dart';
 import 'enrollment_screen.dart';
+import 'watillo_svg_icons.dart';
 
 class ProfileTab extends StatefulWidget {
   final EmployeeSession session;
+  final Future<void> Function(EmployeeSession session)? onSwitchSession;
 
-  const ProfileTab({super.key, required this.session});
+  const ProfileTab({super.key, required this.session, this.onSwitchSession});
 
   @override
   State<ProfileTab> createState() => _ProfileTabState();
@@ -19,6 +21,7 @@ class ProfileTab extends StatefulWidget {
 class _ProfileTabState extends State<ProfileTab> {
   late EmployeeSession _currentSession;
   String? _localPhotoPath;
+  List<EmployeeSession> _memberships = [];
   bool _isUpdatingFace = false;
   bool _isCheckingUpdate = false;
 
@@ -27,6 +30,16 @@ class _ProfileTabState extends State<ProfileTab> {
     super.initState();
     _currentSession = widget.session;
     _loadLocalPhoto();
+    _loadMemberships();
+  }
+
+  Future<void> _loadMemberships() async {
+    final list = await OfflineSyncService().getEmployeeMemberships();
+    if (mounted) {
+      setState(() {
+        _memberships = list.isNotEmpty ? list : [_currentSession];
+      });
+    }
   }
 
   Future<void> _loadLocalPhoto() async {
@@ -123,6 +136,61 @@ class _ProfileTabState extends State<ProfileTab> {
     );
   }
 
+  Future<void> _handleLeaveCurrentWorkspace(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: const Row(
+          children: [
+            WatilloSvg('alert', color: Color(0xFFF59E0B), size: 22),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                "Quitter cet espace ?",
+                style: TextStyle(color: Color(0xFF0F172A), fontSize: 16.5, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          "Voulez-vous retirer ${_currentSession.orgName} de ce téléphone ? Vos autres entreprises resteront actives.",
+          style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text("Annuler", style: TextStyle(color: Color(0xFF64748B))),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFEF4444),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            child: const Text("Retirer cet espace"),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      final next = await OfflineSyncService().leaveCompanyMembership(_currentSession.id);
+      if (!context.mounted) return;
+      if (next != null) {
+        await _loadMemberships();
+        await widget.onSwitchSession?.call(next);
+      } else {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (context) => const EnrollmentScreen()),
+          (route) => false,
+        );
+      }
+    }
+  }
+
   Future<void> _handleLogout(BuildContext context) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -131,16 +199,16 @@ class _ProfileTabState extends State<ProfileTab> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: const Row(
           children: [
-            Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B), size: 26),
+            WatilloSvg('alert', color: Color(0xFFF59E0B), size: 22),
             SizedBox(width: 8),
             Text(
-              "Dissocier l'Appareil ?",
+              "Tout déconnecter ?",
               style: TextStyle(color: Color(0xFF0F172A), fontSize: 17, fontWeight: FontWeight.bold),
             ),
           ],
         ),
         content: const Text(
-          "Cette action réinitialisera votre session locale. Pour pointer à nouveau, vous devrez scanner ou saisir une nouvelle invitation fournie par votre gérant.",
+          "Cette action réinitialisera toutes vos sessions locales d'entreprises sur cet appareil.",
           style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
         ),
         actions: [
@@ -318,12 +386,149 @@ class _ProfileTabState extends State<ProfileTab> {
               ),
             ),
 
-            const SizedBox(height: 20),
+            const SizedBox(height: 18),
+
+            // Carte Multi-Entreprises (Switcher + Rejoindre une autre entreprise)
+            _buildBentoSectionCard(
+              title: "Mes Entreprises (${_memberships.length})",
+              svgName: 'building',
+              iconColor: const Color(0xFF1D4ED8),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        "Vous pouvez être rattaché à plusieurs entreprises avec ce même smartphone et basculer en 1 clic.",
+                        style: TextStyle(color: Color(0xFF64748B), fontSize: 11.5, height: 1.35),
+                      ),
+                      const SizedBox(height: 12),
+                      ..._memberships.map((m) {
+                        final isCurrent = m.id == _currentSession.id;
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          decoration: BoxDecoration(
+                            color: isCurrent ? const Color(0xFFEFF6FF) : const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: isCurrent ? const Color(0xFF2563EB) : const Color(0xFFE2E8F0),
+                              width: isCurrent ? 1.5 : 1,
+                            ),
+                          ),
+                          child: ListTile(
+                            dense: true,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                            leading: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: isCurrent ? const Color(0xFF1D4ED8) : const Color(0xFFE2E8F0),
+                                borderRadius: BorderRadius.circular(11),
+                              ),
+                              child: Center(
+                                child: WatilloSvg(
+                                  'building',
+                                  size: 17,
+                                  color: isCurrent ? Colors.white : const Color(0xFF475569),
+                                ),
+                              ),
+                            ),
+                            title: Text(
+                              m.orgName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.w900, fontSize: 13),
+                            ),
+                            subtitle: Text(
+                              "${m.establishmentName} • ${m.matricule}",
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.w600),
+                            ),
+                            trailing: isCurrent
+                                ? Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text(
+                                      "Actif",
+                                      style: TextStyle(color: Color(0xFF047857), fontSize: 10, fontWeight: FontWeight.w900),
+                                    ),
+                                  )
+                                : Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: const Color(0xFFBFDBFE)),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        WatilloSvg('switch_org', size: 13, color: Color(0xFF1D4ED8)),
+                                        SizedBox(width: 4),
+                                        Text(
+                                          "Basculer",
+                                          style: TextStyle(color: Color(0xFF1D4ED8), fontSize: 10.5, fontWeight: FontWeight.w800),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                            onTap: isCurrent
+                                ? null
+                                : () async {
+                                    await widget.onSwitchSession?.call(m);
+                                  },
+                          ),
+                        );
+                      }),
+                      const SizedBox(height: 6),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 44,
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => EnrollmentScreen(
+                                  isAddingWorkspace: true,
+                                  onWorkspaceAdded: (newSession) async {
+                                    await _loadMemberships();
+                                    await widget.onSwitchSession?.call(newSession);
+                                  },
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const WatilloSvg('plus', size: 15, color: Color(0xFF1D4ED8)),
+                          label: const Text(
+                            "Rejoindre une nouvelle entreprise",
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF1D4ED8),
+                            side: const BorderSide(color: Color(0xFF93C5FD)),
+                            backgroundColor: const Color(0xFFF8FAFC),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 16),
 
             // Carte Établissement de Rattachement
             _buildBentoSectionCard(
               title: "Établissement & Géofencing",
-              icon: Icons.business_rounded,
+              svgName: 'building',
               iconColor: const Color(0xFF2563EB),
               children: [
                 if (_currentSession.activeMissionForDate(DateTime.now()) != null) ...[
@@ -345,19 +550,19 @@ class _ProfileTabState extends State<ProfileTab> {
                   ),
                 ],
                 _buildDetailRow(
-                  icon: Icons.location_on_rounded,
+                  svgName: 'map_pin',
                   label: "Site Principal",
                   value: _currentSession.establishmentName,
                   accentColor: const Color(0xFF10B981),
                 ),
                 _buildDetailRow(
-                  icon: Icons.radar_rounded,
+                  svgName: 'target',
                   label: "Rayon Géofence Autorisé",
                   value: "${(_currentSession.establishmentRadius ?? 120.0).toStringAsFixed(0)} mètres",
                   accentColor: const Color(0xFF3B82F6),
                 ),
                 _buildDetailRow(
-                  icon: Icons.phone_android_rounded,
+                  svgName: 'smartphone',
                   label: "Smartphone Lié",
                   value: _currentSession.deviceModel ?? 'Smartphone Lié',
                   accentColor: const Color(0xFF8B5CF6),
@@ -370,7 +575,7 @@ class _ProfileTabState extends State<ProfileTab> {
             // Carte Horaires & Planning Personnalisé (Adaptatif)
             _buildBentoSectionCard(
               title: "Planning & Horaires",
-              icon: Icons.schedule_rounded,
+              svgName: 'clock',
               iconColor: const Color(0xFFF59E0B),
               children: [
                 Padding(
@@ -432,7 +637,7 @@ class _ProfileTabState extends State<ProfileTab> {
                   if (eff.isArrivalOnly) {
                     return [
                       _buildDetailRow(
-                        icon: Icons.login_rounded,
+                        svgName: 'login',
                         label: "Arrivée attendue",
                         value: eff.morningStart,
                         accentColor: const Color(0xFF10B981),
@@ -442,7 +647,7 @@ class _ProfileTabState extends State<ProfileTab> {
                   if (eff.isDepartureOnly) {
                     return [
                       _buildDetailRow(
-                        icon: Icons.logout_rounded,
+                        svgName: 'logout',
                         label: "Départ attendu",
                         value: eff.afternoonEnd,
                         accentColor: const Color(0xFF6366F1),
@@ -452,7 +657,7 @@ class _ProfileTabState extends State<ProfileTab> {
                   if (!eff.hasBreak) {
                     return [
                       _buildDetailRow(
-                        icon: Icons.work_history_rounded,
+                        svgName: 'clock',
                         label: "Journée continue",
                         value: "${eff.morningStart} → ${eff.afternoonEnd} (Sans pause)",
                         accentColor: const Color(0xFF1D4ED8),
@@ -461,19 +666,19 @@ class _ProfileTabState extends State<ProfileTab> {
                   }
                   return [
                     _buildDetailRow(
-                      icon: Icons.wb_sunny_rounded,
+                      svgName: 'clock',
                       label: "Créneau Matin",
                       value: "${eff.morningStart} → ${eff.lunchStart}",
                       accentColor: const Color(0xFFF59E0B),
                     ),
                     _buildDetailRow(
-                      icon: Icons.coffee_rounded,
+                      svgName: 'coffee',
                       label: "Pause Déjeuner",
                       value: "${eff.lunchStart} → ${eff.lunchEnd}",
                       accentColor: const Color(0xFF3B82F6),
                     ),
                     _buildDetailRow(
-                      icon: Icons.nights_stay_rounded,
+                      svgName: 'timer',
                       label: "Créneau Après-midi",
                       value: "${eff.lunchEnd} → ${eff.afternoonEnd}",
                       accentColor: const Color(0xFF6366F1),
@@ -519,7 +724,7 @@ class _ProfileTabState extends State<ProfileTab> {
                   ),
                 ],
                 _buildDetailRow(
-                  icon: Icons.timelapse_rounded,
+                  svgName: 'timer',
                   label: "Tolérance Retard",
                   value: "+${_currentSession.toleranceMinutes} minutes accordées",
                   accentColor: const Color(0xFF10B981),
@@ -646,7 +851,7 @@ class _ProfileTabState extends State<ProfileTab> {
             // Carte Protections Cryptographiques
             _buildBentoSectionCard(
               title: "Protections Cryptographiques Actives",
-              icon: Icons.shield_rounded,
+              svgName: 'shield',
               iconColor: const Color(0xFF10B981),
               children: const [
                 Padding(
@@ -656,19 +861,16 @@ class _ProfileTabState extends State<ProfileTab> {
                       _SecurityTile(
                         title: "Horloge Satellite Atomique UTC",
                         desc: "Inaltérable même en cas de modification manuelle de l'heure du smartphone.",
-                        icon: Icons.satellite_alt_rounded,
                       ),
                       SizedBox(height: 12),
                       _SecurityTile(
                         title: "Bouclier Anti-Faux GPS",
                         desc: "Détection active et blocage systématique des faux emplacements (Mock Locations).",
-                        icon: Icons.radar_rounded,
                       ),
                       SizedBox(height: 12),
                       _SecurityTile(
-                        title: "Liaison Unique 1 Téléphone = 1 Collaborateur",
-                        desc: "Empêche formellement le pointage de complaisance pour un tiers.",
-                        icon: Icons.phonelink_lock_rounded,
+                        title: "Liaison Isolée par Entreprise",
+                        desc: "1 téléphone = 1 profil par organisation, tout en permettant de basculer entre vos entreprises.",
                       ),
                     ],
                   ),
@@ -681,7 +883,7 @@ class _ProfileTabState extends State<ProfileTab> {
             // Carte Mises à Jour & Maintenance Logicielle
             _buildBentoSectionCard(
               title: "Mises à Jour & Maintenance Logicielle",
-              icon: Icons.system_update_rounded,
+              svgName: 'refresh',
               iconColor: const Color(0xFF2563EB),
               children: [
                 Padding(
@@ -792,16 +994,39 @@ class _ProfileTabState extends State<ProfileTab> {
 
             const SizedBox(height: 24),
 
+            if (_memberships.length > 1) ...[
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: OutlinedButton.icon(
+                  onPressed: () => _handleLeaveCurrentWorkspace(context),
+                  icon: const WatilloSvg('switch_org', color: Color(0xFFD97706), size: 17),
+                  label: Text(
+                    "Quitter ${_currentSession.orgName}",
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Color(0xFFB45309), fontWeight: FontWeight.w800, fontSize: 13),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFFFDE68A), width: 1.2),
+                    backgroundColor: const Color(0xFFFFFBEB),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+
             // Bouton Déconnexion / Dissociation
             SizedBox(
               width: double.infinity,
               height: 50,
               child: OutlinedButton.icon(
                 onPressed: () => _handleLogout(context),
-                icon: const Icon(Icons.logout_rounded, color: Color(0xFFEF4444), size: 18),
-                label: const Text(
-                  "Dissocier ce Téléphone / Déconnexion",
-                  style: TextStyle(color: Color(0xFFEF4444), fontWeight: FontWeight.w800, fontSize: 13),
+                icon: const WatilloSvg('logout', color: Color(0xFFEF4444), size: 18),
+                label: Text(
+                  _memberships.length > 1 ? "Tout déconnecter" : "Dissocier ce Téléphone / Déconnexion",
+                  style: const TextStyle(color: Color(0xFFEF4444), fontWeight: FontWeight.w800, fontSize: 13),
                 ),
                 style: OutlinedButton.styleFrom(
                   side: const BorderSide(color: Color(0xFFFCA5A5), width: 1.2),
@@ -818,7 +1043,7 @@ class _ProfileTabState extends State<ProfileTab> {
 
   Widget _buildBentoSectionCard({
     required String title,
-    required IconData icon,
+    required String svgName,
     required Color iconColor,
     required List<Widget> children,
   }) {
@@ -841,7 +1066,7 @@ class _ProfileTabState extends State<ProfileTab> {
             padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
             child: Row(
               children: [
-                Icon(icon, color: iconColor, size: 20),
+                WatilloSvg(svgName, color: iconColor, size: 19),
                 const SizedBox(width: 8),
                 Text(
                   title,
@@ -881,7 +1106,7 @@ class _ProfileTabState extends State<ProfileTab> {
   }
 
   Widget _buildDetailRow({
-    required IconData icon,
+    required String svgName,
     required String label,
     required String value,
     required Color accentColor,
@@ -897,7 +1122,7 @@ class _ProfileTabState extends State<ProfileTab> {
               color: accentColor.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(icon, color: accentColor, size: 18),
+            child: Center(child: WatilloSvg(svgName, color: accentColor, size: 17)),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -929,12 +1154,10 @@ class _ProfileTabState extends State<ProfileTab> {
 class _SecurityTile extends StatelessWidget {
   final String title;
   final String desc;
-  final IconData icon;
 
   const _SecurityTile({
     required this.title,
     required this.desc,
-    required this.icon,
   });
 
   @override
@@ -942,7 +1165,10 @@ class _SecurityTile extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 18),
+        const Padding(
+          padding: EdgeInsets.only(top: 1),
+          child: WatilloSvg('check', color: Color(0xFF10B981), size: 17),
+        ),
         const SizedBox(width: 10),
         Expanded(
           child: Column(

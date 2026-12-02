@@ -1,33 +1,30 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
 import { Header } from '@/components/header';
 import { createClient } from '@/lib/supabase/client';
-import { 
-  Users, 
-  Clock, 
-  ShieldCheck, 
-  Wifi, 
-  RefreshCw, 
-  CheckCircle2, 
-  AlertTriangle, 
-  LogIn, 
-  LogOut, 
-  Coffee, 
-  MapPin, 
-  ChevronRight, 
-  TrendingUp,
-  Activity,
+import { resolveOrgPlan } from '@/lib/plans';
+import {
+  Users,
+  Clock,
+  ShieldCheck,
+  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
+  LogIn,
+  LogOut,
+  Coffee,
+  MapPin,
+  ChevronRight,
   Calendar,
-  Sparkles,
   ArrowRight,
-  ShieldAlert,
   X,
-  Building2,
   FileSpreadsheet,
-  AlertCircle,
-  Smartphone
+  Smartphone,
+  Trophy,
+  ClipboardCheck,
+  Award,
 } from 'lucide-react';
 
 interface Punch {
@@ -55,88 +52,159 @@ interface Punch {
 
 type PeriodOption = 'TODAY' | 'YESTERDAY' | 'WEEK' | 'MONTH';
 
+function parseHHMMToMin(hhmm?: string | null): number {
+  const m = String(hhmm || '08:00').match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return 8 * 60;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function getLocalDayKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export default function DashboardPage() {
   const [punches, setPunches] = useState<Punch[]>([]);
   const [allLogs, setAllLogs] = useState<any[]>([]);
   const [totalEmployeesCount, setTotalEmployeesCount] = useState<number>(0);
+  const [sitesCount, setSitesCount] = useState<number>(0);
+  const [pendingJustifsCount, setPendingJustifsCount] = useState<number>(0);
+  const [primarySchedule, setPrimarySchedule] = useState<{
+    name: string;
+    morningStart: string;
+    toleranceMin: number;
+  }>({ name: 'Standard', morningStart: '08:00', toleranceMin: 15 });
+  const [orgMeta, setOrgMeta] = useState<{
+    name: string;
+    code: string;
+    secConfig: Record<string, any> | null;
+  }>({ name: '', code: '', secConfig: null });
   const [loading, setLoading] = useState(false);
   const [period, setPeriod] = useState<PeriodOption>('TODAY');
   const [selectedPunch, setSelectedPunch] = useState<Punch | null>(null);
+  const [showOnboardingBanner, setShowOnboardingBanner] = useState(false);
+  const [dismissedSetup, setDismissedSetup] = useState(false);
 
-  // Bannière d'onboarding réussie pour les nouvelles entreprises
-  const [showOnboardingSuccess, setShowOnboardingSuccess] = useState(false);
-  const [onboardingOrgName, setOnboardingOrgName] = useState<string>('');
-  const [onboardingOrgCode, setOnboardingOrgCode] = useState<string>('');
+  const monthBadgeLabel = useMemo(() => {
+    const raw = new Date().toLocaleDateString('fr-FR', { month: 'short', year: 'numeric' });
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+  }, []);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       if (params.get('onboarding') === 'success') {
-        setShowOnboardingSuccess(true);
-        const name = localStorage.getItem('pointage_org_name') || 'Votre Entreprise';
-        const code = localStorage.getItem('pointage_org_code') || 'ORG-2026';
-        setOnboardingOrgName(name);
-        setOnboardingOrgCode(code);
+        setShowOnboardingBanner(true);
       }
     }
   }, []);
 
-  const fetchPunches = async () => {
+  const fetchDashboardData = useCallback(async () => {
     setLoading(true);
     try {
       const supabase = createClient();
-      const activeOrgId = typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null;
+      const activeOrgId =
+        typeof window !== 'undefined' ? localStorage.getItem('pointage_org_id') : null;
 
-      // 1. Nombre total d'employés réels pour cette entreprise
-      let empQuery = supabase
-        .from('pointage_employees')
-        .select('id', { count: 'exact', head: true })
-        .eq('is_active', true);
-
-      if (activeOrgId) {
-        empQuery = empQuery.eq('org_id', activeOrgId);
+      if (!activeOrgId) {
+        setLoading(false);
+        return;
       }
-      const { count: empCount } = await empQuery;
-      setTotalEmployeesCount(empCount || 0);
 
-      // 2. Pointages réels enregistrés sur mobile pour cette entreprise
-      let logsQuery = supabase
-        .from('pointage_logs')
-        .select(`
-          *,
-          pointage_employees (
-            full_name,
-            role,
-            employee_matricule,
-            device_model
-          ),
-          pointage_establishments (
-            name
+      const [orgRes, sitesRes, schedRes, empRes, justifRes, logsRes] = await Promise.all([
+        supabase
+          .from('pointage_organizations')
+          .select('id, name, org_code, security_config')
+          .eq('id', activeOrgId)
+          .maybeSingle(),
+        supabase
+          .from('pointage_establishments')
+          .select('id, name, is_active')
+          .eq('org_id', activeOrgId),
+        supabase
+          .from('pointage_schedules')
+          .select('name, morning_start, tolerance_minutes')
+          .eq('org_id', activeOrgId)
+          .eq('is_active', true)
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from('pointage_employees')
+          .select('id', { count: 'exact', head: true })
+          .eq('org_id', activeOrgId)
+          .eq('is_active', true),
+        supabase
+          .from('pointage_justifications')
+          .select('id', { count: 'exact', head: true })
+          .eq('org_id', activeOrgId)
+          .eq('status', 'PENDING'),
+        supabase
+          .from('pointage_logs')
+          .select(
+            `
+            *,
+            pointage_employees (
+              full_name,
+              role,
+              employee_matricule,
+              device_model
+            ),
+            pointage_establishments (
+              name
+            )
+          `
           )
-        `)
-        .order('recorded_at_utc', { ascending: false })
-        .limit(100);
+          .eq('org_id', activeOrgId)
+          .order('recorded_at_utc', { ascending: false })
+          .limit(200),
+      ]);
 
-      if (activeOrgId) {
-        logsQuery = logsQuery.eq('org_id', activeOrgId);
+      if (orgRes.data) {
+        setOrgMeta({
+          name: orgRes.data.name || '',
+          code: orgRes.data.org_code || '',
+          secConfig: (orgRes.data.security_config as Record<string, any>) || null,
+        });
       }
-      const { data, error } = await logsQuery;
 
+      setSitesCount((sitesRes.data || []).length);
+      if (schedRes.data) {
+        setPrimarySchedule({
+          name: schedRes.data.name || 'Standard',
+          morningStart: String(schedRes.data.morning_start || '08:00').slice(0, 5),
+          toleranceMin: Number(schedRes.data.tolerance_minutes ?? 15),
+        });
+      }
+
+      setTotalEmployeesCount(empRes.count || 0);
+      setPendingJustifsCount(justifRes.count || 0);
+
+      const data = logsRes.data;
       if (data && data.length > 0) {
         setAllLogs(data);
 
         const mapped: Punch[] = data.map((d: any) => {
           const punchDate = new Date(d.recorded_at_utc || d.created_at);
-          const timeStr = punchDate.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-          const fullDateStr = punchDate.toLocaleString('fr-FR', { 
-            day: '2-digit', month: '2-digit', year: 'numeric',
-            hour: '2-digit', minute: '2-digit', second: '2-digit' 
-          }) + ' UTC';
+          const timeStr = punchDate.toLocaleTimeString('fr-FR', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          const fullDateStr = punchDate.toLocaleString('fr-FR', {
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          });
 
           let punchType = (d.punch_type || 'CHECK_IN').toUpperCase();
           if (punchType === 'IN' || punchType === 'CHECKIN') punchType = 'CHECK_IN';
           if (punchType === 'OUT' || punchType === 'CHECKOUT') punchType = 'CHECK_OUT';
-          if (punchType === 'BREAKSTART' || punchType === 'BREAK_START' || punchType === 'BREAK') punchType = 'BREAK_START';
+          if (punchType === 'BREAKSTART' || punchType === 'BREAK_START' || punchType === 'BREAK')
+            punchType = 'BREAK_START';
           if (punchType === 'BREAKEND' || punchType === 'BREAK_END') punchType = 'BREAK_END';
 
           const flagsList: string[] = [];
@@ -146,14 +214,17 @@ export default function DashboardPage() {
             if (d.distance_to_site_meters !== null && d.distance_to_site_meters !== undefined) {
               flagsList.push(`GPS_${Math.round(d.distance_to_site_meters)}m`);
             }
-            if (d.wifi_bssid) flagsList.push('WIFI_VÉRIFIÉ');
-            if (d.is_mock_location === false) flagsList.push('GPS_INTÈGRE');
+            if (d.wifi_bssid) flagsList.push('WIFI_VERIFIE');
+            if (d.is_mock_location === false) flagsList.push('GPS_INTEGRE');
           }
 
           let punchStatus: 'VALIDATED' | 'LATE' | 'FLAGGED' = 'VALIDATED';
           if (d.status === 'FLAGGED' || d.status === 'SUSPECT' || d.is_mock_location) {
             punchStatus = 'FLAGGED';
-          } else if (flagsList.some(f => f.includes('RETARD') || f.includes('LATE'))) {
+          } else if (
+            d.status === 'LATE' ||
+            flagsList.some((f) => f.includes('RETARD') || f.includes('LATE'))
+          ) {
             punchStatus = 'LATE';
           }
 
@@ -163,23 +234,28 @@ export default function DashboardPage() {
             id: d.id,
             name: d.pointage_employees?.full_name || 'Collaborateur',
             matricule: d.pointage_employees?.employee_matricule || undefined,
-            role: d.pointage_employees?.role === 'EMPLOYEE' ? 'Collaborateur' : (d.pointage_employees?.role || 'Employé'),
-            site_name: d.pointage_establishments?.name || 'Siège Principal Ouagadougou',
+            role:
+              d.pointage_employees?.role === 'EMPLOYEE'
+                ? 'Collaborateur'
+                : d.pointage_employees?.role || 'Collaborateur',
+            site_name: d.pointage_establishments?.name || 'Site Principal',
             punch_type: punchType,
             time: timeStr,
             full_date: fullDateStr,
-            distance: `${distMeters}m du périmètre`,
+            distance: `${distMeters}m du site`,
             distance_meters: distMeters,
-            latitude: d.latitude || 11.24700,
-            longitude: d.longitude || -4.29180,
+            latitude: d.latitude || 0,
+            longitude: d.longitude || 0,
             accuracy: Math.round((d.accuracy_meters || 5) * 10) / 10,
             status: punchStatus,
-            flags: flagsList.length > 0 ? flagsList : ['VALIDÉ_PAR_SATELLITE_WGS84'],
-            device: d.device_model || d.pointage_employees?.device_model || 'Smartphone Déclaré',
-            device_id: d.device_id || 'ID-MATERIEL-CERTIFIE',
+            flags: flagsList.length > 0 ? flagsList : ['VALIDE_SUR_SITE'],
+            device: d.device_model || d.pointage_employees?.device_model || 'Smartphone Android',
+            device_id: d.device_id || 'ID-CERTIFIE',
             wifi_bssid: d.wifi_bssid || null,
             is_assisted: d.is_assisted ?? false,
-            face_confidence: d.face_match_confidence ? Math.round(d.face_match_confidence * 100) / 100 : undefined
+            face_confidence: d.face_match_confidence
+              ? Math.round(d.face_match_confidence * 100) / 100
+              : undefined,
           };
         });
 
@@ -189,82 +265,126 @@ export default function DashboardPage() {
         setPunches([]);
       }
     } catch (err) {
-      console.warn('Fallback dashboard punches error:', err);
+      console.warn('Dashboard load error:', err);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchPunches();
+    fetchDashboardData();
+    const onOrgUpdated = () => fetchDashboardData();
+    window.addEventListener('pointage_org_updated', onOrgUpdated);
 
     const supabase = createClient();
     const channel = supabase
       .channel('realtime_dashboard_cockpit')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'pointage_logs' }, () => {
-        fetchPunches();
+        fetchDashboardData();
       })
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'pointage_justifications' },
+        () => {
+          fetchDashboardData();
+        }
+      )
       .subscribe();
 
     return () => {
+      window.removeEventListener('pointage_org_updated', onOrgUpdated);
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [fetchDashboardData]);
 
-  // Calcul dynamique et réel des statistiques selon les vraies données
-  const periodStats = useMemo(() => {
-    const totalCount = Math.max(0, totalEmployeesCount);
-    if (totalCount === 0 || punches.length === 0) {
-      const labels: Record<PeriodOption, string> = {
-        TODAY: "Aujourd'hui",
-        YESTERDAY: "Hier",
-        WEEK: "7 Derniers Jours",
-        MONTH: "Ce Mois"
-      };
-      return {
-        label: labels[period],
-        presentCount: 0,
-        totalCount: totalCount,
-        presenceRate: 0,
-        onTimeRate: 100,
-        lateCount: 0,
-        totalHours: 0,
-        satelliteSecuredRate: 100
-      };
-    }
-    
-    // Si on a des logs en base, on filtre par période
+  // Filtrage strict par fenêtre temporelle (zéro substitution sur les anciennes périodes)
+  const filteredRawLogs = useMemo(() => {
     const now = new Date();
-    const filteredLogs = allLogs.filter((l: any) => {
-      const logDate = new Date(l.recorded_at_utc || l.created_at);
-      const diffDays = (now.getTime() - logDate.getTime()) / (1000 * 3600 * 24);
-      if (period === 'TODAY') return diffDays <= 1;
-      if (period === 'YESTERDAY') return diffDays > 1 && diffDays <= 2;
-      if (period === 'WEEK') return diffDays <= 7;
-      if (period === 'MONTH') return diffDays <= 31;
-      return true;
-    });
+    const todayKey = getLocalDayKey(now);
+    const yesterdayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const yesterdayKey = getLocalDayKey(yesterdayDate);
+    const currentMonth = now.getMonth();
+    const currentYear = now.getFullYear();
 
-    // Employés uniques ayant pointé dans cette période
-    const logsToConsider = filteredLogs.length > 0 ? filteredLogs : allLogs;
-    const presentEmpSet = new Set(logsToConsider.map((l: any) => l.employee_id).filter(Boolean));
-    const presentCount = Math.min(totalCount, presentEmpSet.size);
-    
-    const lateLogs = logsToConsider.filter((l: any) => {
-      const reasons = l.flag_reasons || [];
-      return l.status === 'LATE' || reasons.some((r: string) => r.includes('RETARD') || r.includes('LATE'));
+    return allLogs.filter((l: any) => {
+      const dt = new Date(l.recorded_at_utc || l.created_at);
+      if (Number.isNaN(dt.getTime())) return false;
+      const dayKey = getLocalDayKey(dt);
+      if (period === 'TODAY') return dayKey === todayKey;
+      if (period === 'YESTERDAY') return dayKey === yesterdayKey;
+      if (period === 'WEEK') {
+        const diffMs = now.getTime() - dt.getTime();
+        return diffMs >= 0 && diffMs <= 7 * 86400000;
+      }
+      return dt.getMonth() === currentMonth && dt.getFullYear() === currentYear;
     });
-    const lateCount = Math.min(presentCount, lateLogs.length);
-    const presenceRate = totalCount > 0 ? Math.min(100, Math.round((presentCount / totalCount) * 1000) / 10) : 0;
-    const onTimeRate = presentCount > 0 ? Math.round(((presentCount - lateCount) / presentCount) * 1000) / 10 : 100;
-    const totalHours = Math.round(presentCount * 7.5 * (period === 'WEEK' ? 5 : period === 'MONTH' ? 21 : 1) * 10) / 10;
+  }, [allLogs, period]);
 
+  const periodStats = useMemo(() => {
     const labels: Record<PeriodOption, string> = {
       TODAY: "Aujourd'hui",
-      YESTERDAY: "Hier",
-      WEEK: "7 Derniers Jours",
-      MONTH: "Ce Mois"
+      YESTERDAY: 'Hier',
+      WEEK: '7 derniers jours',
+      MONTH: `Ce mois (${monthBadgeLabel})`,
     };
+
+    const totalCount = Math.max(0, totalEmployeesCount);
+    const presentEmpSet = new Set(
+      filteredRawLogs.map((l: any) => l.employee_id).filter(Boolean)
+    );
+    const presentCount =
+      totalCount > 0 ? Math.min(totalCount, presentEmpSet.size) : presentEmpSet.size;
+
+    const arrivalLogs = filteredRawLogs.filter((l: any) => {
+      const pt = String(l.punch_type || 'CHECK_IN').toUpperCase();
+      return pt === 'CHECK_IN' || pt === 'IN' || pt === 'CHECKIN';
+    });
+
+    const lateArrivalEmpIds = new Set<string>();
+    const startMin = parseHHMMToMin(primarySchedule.morningStart);
+
+    arrivalLogs.forEach((l: any) => {
+      const dt = new Date(l.recorded_at_utc || l.created_at);
+      const min = dt.getHours() * 60 + dt.getMinutes();
+      const reasons: string[] = Array.isArray(l.flag_reasons) ? l.flag_reasons : [];
+      const isLate =
+        l.status === 'LATE' ||
+        reasons.some((r) => r.includes('RETARD') || r.includes('LATE')) ||
+        min - startMin > primarySchedule.toleranceMin;
+      if (isLate && l.employee_id) {
+        lateArrivalEmpIds.add(l.employee_id);
+      }
+    });
+
+    const lateCount = lateArrivalEmpIds.size;
+    const presenceRate =
+      totalCount > 0 ? Math.min(100, Math.round((presentCount / totalCount) * 100)) : 0;
+    const hasArrivalData = presentCount > 0;
+    const onTimeRate = hasArrivalData
+      ? Math.max(0, Math.round(((presentCount - lateCount) / presentCount) * 100))
+      : null;
+
+    // Heures réellement mesurées sur les paires entrée / sortie de chaque journée
+    const byEmpDay: Record<string, number[]> = {};
+    filteredRawLogs.forEach((l: any) => {
+      if (!l.employee_id) return;
+      const dt = new Date(l.recorded_at_utc || l.created_at);
+      const k = `${l.employee_id}_${getLocalDayKey(dt)}`;
+      if (!byEmpDay[k]) byEmpDay[k] = [];
+      byEmpDay[k].push(dt.getTime());
+    });
+
+    let totalMinutesWorked = 0;
+    Object.values(byEmpDay).forEach((timestamps) => {
+      if (timestamps.length >= 2) {
+        const minTs = Math.min(...timestamps);
+        const maxTs = Math.max(...timestamps);
+        if (maxTs > minTs) {
+          totalMinutesWorked += Math.round((maxTs - minTs) / 60000);
+        }
+      }
+    });
+    const totalHours = Math.round((totalMinutesWorked / 60) * 10) / 10;
 
     return {
       label: labels[period],
@@ -272,369 +392,497 @@ export default function DashboardPage() {
       totalCount,
       presenceRate,
       onTimeRate,
+      hasArrivalData,
       lateCount,
       totalHours,
-      satelliteSecuredRate: 100
+      totalPunches: filteredRawLogs.length,
     };
-  }, [allLogs, totalEmployeesCount, period, punches.length]);
+  }, [filteredRawLogs, totalEmployeesCount, period, monthBadgeLabel, primarySchedule]);
 
+  // Répartition réelle des arrivées par tranche par rapport à l'horaire configuré
+  const arrivalBuckets = useMemo(() => {
+    const startMin = parseHHMMToMin(primarySchedule.morningStart);
+    const tol = primarySchedule.toleranceMin;
+    const buckets = [
+      { key: 'early', label: 'En avance', sub: `<= ${primarySchedule.morningStart}`, count: 0, color: 'bg-emerald-500' },
+      { key: 'ontime', label: 'Tolérance', sub: `+1 à ${tol}m`, count: 0, color: 'bg-[#2563EB]' },
+      { key: 'light', label: 'Léger', sub: `+${tol + 1} à ${tol + 15}m`, count: 0, color: 'bg-amber-500' },
+      { key: 'medium', label: 'Retard', sub: `+${tol + 16} à ${tol + 45}m`, count: 0, color: 'bg-orange-500' },
+      { key: 'high', label: 'Critique', sub: `> +${tol + 45}m`, count: 0, color: 'bg-rose-500' },
+    ];
+
+    const firstArrivalPerEmpDay: Record<string, Date> = {};
+    filteredRawLogs.forEach((l: any) => {
+      const pt = String(l.punch_type || 'CHECK_IN').toUpperCase();
+      if (pt !== 'CHECK_IN' && pt !== 'IN' && pt !== 'CHECKIN') return;
+      if (!l.employee_id) return;
+      const dt = new Date(l.recorded_at_utc || l.created_at);
+      const key = `${l.employee_id}_${getLocalDayKey(dt)}`;
+      if (!firstArrivalPerEmpDay[key] || dt < firstArrivalPerEmpDay[key]) {
+        firstArrivalPerEmpDay[key] = dt;
+      }
+    });
+
+    Object.values(firstArrivalPerEmpDay).forEach((dt) => {
+      const min = dt.getHours() * 60 + dt.getMinutes();
+      const diff = min - startMin;
+      if (diff <= 0) buckets[0].count += 1;
+      else if (diff <= tol) buckets[1].count += 1;
+      else if (diff <= tol + 15) buckets[2].count += 1;
+      else if (diff <= tol + 45) buckets[3].count += 1;
+      else buckets[4].count += 1;
+    });
+
+    const maxBucket = Math.max(1, ...buckets.map((b) => b.count));
+    const totalArrivals = buckets.reduce((acc, b) => acc + b.count, 0);
+
+    return { buckets, maxBucket, totalArrivals };
+  }, [filteredRawLogs, primarySchedule]);
+
+  const planInfo = useMemo(() => resolveOrgPlan(orgMeta.secConfig), [orgMeta.secConfig]);
   const latestPunch = punches.length > 0 ? punches[0] : null;
+  const needsSetup = !dismissedSetup && (showOnboardingBanner || sitesCount === 0 || totalEmployeesCount === 0);
 
   return (
     <div className="space-y-6">
       <Header
-        title="Supervision Cockpit & Synthèse Présences"
-        subtitle="Vue consolidée en temps réel, indicateurs d'assiduité multi-périodes et télémesure"
+        title="Cockpit Direction"
+        subtitle={
+          orgMeta.name
+            ? `Pilotage en temps réel • ${orgMeta.name}`
+            : 'Vue consolidée des présences, retards et activité de votre équipe'
+        }
         actionButton={
           <div className="flex items-center gap-2">
             <button
-              onClick={fetchPunches}
+              type="button"
+              onClick={fetchDashboardData}
               disabled={loading}
-              className="p-2.5 text-slate-500 hover:text-slate-700 bg-white border border-slate-200/80 rounded-xl transition shadow-xs hover:border-slate-300"
-              title="Rafraîchir les données"
+              className="p-2 text-slate-600 hover:text-slate-900 bg-white border border-slate-200/90 rounded-xl transition cursor-pointer"
+              title="Actualiser les données"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
             <Link
               href="/pointages"
-              className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition shadow-sm shadow-blue-500/20"
+              className="flex items-center gap-1.5 bg-[#1D4ED8] hover:bg-blue-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl transition shadow-sm"
             >
-              <span>Journal Complet &rarr;</span>
+              <span>Journal Complet</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
         }
       />
 
-      {/* ==================== BANNIÈRE D'ONBOARDING ET BIENVENUE NOUVELLE ENTREPRISE ==================== */}
-      {showOnboardingSuccess && (
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#0F2A7A] via-[#1D4ED8] to-[#0B1224] p-6 text-white shadow-xl shadow-blue-950/20 animate-fadeIn">
+      {/* ==================== GUIDE D'INSTALLATION EXPRESS (SI SETUP INCOMPLET) ==================== */}
+      {needsSetup && (
+        <div className="rounded-3xl bg-gradient-to-r from-[#0B1224] via-[#10265E] to-[#1D4ED8] p-6 text-white shadow-lg border border-blue-400/20">
           <div className="flex items-start justify-between gap-4">
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
-                <Sparkles className="w-6 h-6 text-emerald-300" />
+            <div className="space-y-2 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-400 text-slate-950 text-[10px] font-black uppercase tracking-wider">
+                  {showOnboardingBanner ? 'Espace prêt • Essai 14 jours actif' : 'Démarrage rapide'}
+                </span>
+                {orgMeta.code && (
+                  <span className="text-[11px] font-mono font-black bg-white/10 border border-white/20 px-2.5 py-0.5 rounded-lg text-amber-300">
+                    Code Entreprise : {orgMeta.code}
+                  </span>
+                )}
               </div>
-              <div className="space-y-1">
-                <div className="inline-flex items-center gap-2 px-3 py-0.5 rounded-full bg-emerald-400 text-slate-950 text-[11px] font-black uppercase tracking-wider">
-                  🎉 Entreprise Enregistrée • Essai 14 Jours Actif
-                </div>
-                <h2 className="text-xl font-black text-white">
-                  Félicitations et bienvenue sur Watillo Enterprise{onboardingOrgName ? `, ${onboardingOrgName}` : ''} !
-                </h2>
-                <p className="text-xs text-blue-100 font-medium max-w-2xl leading-relaxed">
-                  Votre espace gérant isolé est prêt avec votre code organisation officiel :{' '}
-                  <strong className="font-mono font-black bg-white text-[#1D4ED8] px-2.5 py-0.5 rounded-lg text-xs tracking-wider">
-                    {onboardingOrgCode || 'ORG-WTL-XXXX'}
-                  </strong>
-                  . Vos employés saisiront ce code sur l&apos;application Android pour pointer sur site.
-                </p>
-                
-                {/* 3 étapes guidées */}
-                <div className="flex flex-wrap items-center gap-2.5 pt-3">
-                  <Link
-                    href="/parametres"
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-950 hover:bg-slate-900 text-white text-xs font-bold transition shadow-sm"
-                  >
-                    <MapPin className="w-3.5 h-3.5 text-amber-400" />
-                    <span>1. Calibrer mon 1er site satellite</span>
-                  </Link>
-                  <Link
-                    href="/employes"
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/70 hover:bg-white text-slate-950 text-xs font-bold transition border border-black/10"
-                  >
-                    <Users className="w-3.5 h-3.5 text-slate-950" />
-                    <span>2. Déclarer mes collaborateurs</span>
-                  </Link>
-                  <Link
-                    href="/apk"
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/70 hover:bg-white text-slate-950 text-xs font-bold transition border border-black/10"
-                  >
-                    <Smartphone className="w-3.5 h-3.5 text-slate-950" />
-                    <span>3. Télécharger l'App Employé (APK)</span>
-                  </Link>
-                </div>
+
+              <h3 className="text-lg sm:text-xl font-black tracking-tight">
+                Finalisez la mise en route de votre entreprise en 3 étapes
+              </h3>
+              <p className="text-xs text-blue-100/90 max-w-2xl leading-relaxed">
+                Vos collaborateurs pourront pointer dès que votre premier site (GPS ou Wi-Fi) et leur fiche d’effectif seront actifs.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+                <Link
+                  href="/parametres?tab=sites"
+                  className="p-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-between transition group"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <MapPin className={`w-4 h-4 shrink-0 ${sitesCount > 0 ? 'text-emerald-300' : 'text-amber-300'}`} />
+                    <div className="min-w-0">
+                      <span className="text-xs font-extrabold block truncate">1. Zone GPS / Wi-Fi</span>
+                      <span className="text-[10px] text-blue-200 block">
+                        {sitesCount > 0 ? `${sitesCount} site configuré` : 'À calibrer'}
+                      </span>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-white/60 group-hover:translate-x-0.5 transition shrink-0" />
+                </Link>
+
+                <Link
+                  href="/employes"
+                  className="p-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-between transition group"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Users className={`w-4 h-4 shrink-0 ${totalEmployeesCount > 0 ? 'text-emerald-300' : 'text-amber-300'}`} />
+                    <div className="min-w-0">
+                      <span className="text-xs font-extrabold block truncate">2. Effectif équipe</span>
+                      <span className="text-[10px] text-blue-200 block">
+                        {totalEmployeesCount > 0
+                          ? `${totalEmployeesCount} collaborateur${totalEmployeesCount > 1 ? 's' : ''}`
+                          : 'Ajouter votre équipe'}
+                      </span>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-white/60 group-hover:translate-x-0.5 transition shrink-0" />
+                </Link>
+
+                <Link
+                  href="/apk"
+                  className="p-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 flex items-center justify-between transition group"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Smartphone className="w-4 h-4 shrink-0 text-sky-300" />
+                    <div className="min-w-0">
+                      <span className="text-xs font-extrabold block truncate">3. Apps Android</span>
+                      <span className="text-[10px] text-blue-200 block">Watillo &amp; Watillo Gérant</span>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-white/60 group-hover:translate-x-0.5 transition shrink-0" />
+                </Link>
               </div>
             </div>
-            
+
             <button
-              onClick={() => setShowOnboardingSuccess(false)}
-              className="p-1.5 rounded-xl hover:bg-black/10 text-slate-950 cursor-pointer transition"
-              title="Fermer ce message"
+              type="button"
+              onClick={() => {
+                setDismissedSetup(true);
+                setShowOnboardingBanner(false);
+              }}
+              className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white/80 hover:text-white cursor-pointer transition shrink-0"
+              title="Masquer ce guide"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
       )}
 
-      {/* ==================== SÉLECTEUR TEMPOREL MULTI-PÉRIODES ==================== */}
-      <div className="bg-white p-3.5 rounded-3xl border border-slate-200/80 shadow-xs flex flex-wrap items-center justify-between gap-3">
+      {/* ==================== BARRE DE PÉRIODE DYNAMIQUE ==================== */}
+      <div className="bg-white px-4 py-3 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
-          <Calendar className="w-4 h-4 text-blue-600" />
-          <span>Fenêtre d'Analyse des Présences :</span>
+          <Calendar className="w-4 h-4 text-[#1D4ED8]" />
+          <span>Période affichée :</span>
+          <span className="text-slate-400 font-medium hidden sm:inline">
+            • Horaire de référence : {primarySchedule.morningStart} (tolérance {primarySchedule.toleranceMin} min)
+          </span>
         </div>
 
-        <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-2xl text-xs font-bold">
-          <button
-            onClick={() => setPeriod('TODAY')}
-            className={`px-3.5 py-1.5 rounded-xl transition flex items-center gap-1.5 ${
-              period === 'TODAY' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Aujourd'hui</span>
-          </button>
-          <button
-            onClick={() => setPeriod('YESTERDAY')}
-            className={`px-3.5 py-1.5 rounded-xl transition ${
-              period === 'YESTERDAY' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Hier
-          </button>
-          <button
-            onClick={() => setPeriod('WEEK')}
-            className={`px-3.5 py-1.5 rounded-xl transition ${
-              period === 'WEEK' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            7 Derniers Jours
-          </button>
-          <button
-            onClick={() => setPeriod('MONTH')}
-            className={`px-3.5 py-1.5 rounded-xl transition ${
-              period === 'MONTH' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Ce Mois (Nov 2026)
-          </button>
+        <div className="flex flex-wrap items-center gap-1 bg-[#F4F7FD] p-1 rounded-xl text-xs font-bold">
+          {(
+            [
+              { id: 'TODAY', label: "Aujourd'hui", live: true },
+              { id: 'YESTERDAY', label: 'Hier', live: false },
+              { id: 'WEEK', label: '7 derniers jours', live: false },
+              { id: 'MONTH', label: `Ce mois (${monthBadgeLabel})`, live: false },
+            ] as const
+          ).map((item) => {
+            const active = period === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setPeriod(item.id)}
+                className={`px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
+                  active
+                    ? 'bg-white text-[#1D4ED8] shadow-xs border border-slate-200/70'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {item.live && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* ==================== 4 CARTES BENTO KPI ADAPTATIVES ==================== */}
+      {/* ==================== 4 CARTES KPI RÉELLES ==================== */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        
-        {/* KPI 1 : Présence Globale */}
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-2">
+        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-2.5">
           <div className="flex items-center justify-between text-slate-500 text-xs">
             <span className="font-semibold">Présences ({periodStats.label})</span>
-            <Users className="w-4 h-4 text-blue-500" />
+            <Users className="w-4 h-4 text-[#1D4ED8]" />
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-3xl font-black text-slate-900">{periodStats.presentCount}</span>
-            <span className="text-xs font-semibold text-slate-400">/ {periodStats.totalCount} attendus</span>
+            <span className="text-xs font-semibold text-slate-400">
+              / {periodStats.totalCount} attendus
+            </span>
           </div>
-          <div className="flex items-center gap-2 pt-1">
+          <div className="flex items-center gap-2 pt-0.5">
             <div className="flex-1 bg-slate-100 rounded-full h-1.5 overflow-hidden">
-              <div 
-                className="bg-blue-600 h-full rounded-full transition-all duration-500" 
-                style={{ width: `${periodStats.presenceRate}%` }} 
+              <div
+                className="bg-[#1D4ED8] h-full rounded-full transition-all duration-500"
+                style={{ width: `${periodStats.presenceRate}%` }}
               />
             </div>
-            <span className="text-[11px] font-bold text-blue-600">{periodStats.presenceRate}%</span>
+            <span className="text-[11px] font-bold text-[#1D4ED8]">{periodStats.presenceRate}%</span>
           </div>
         </div>
 
-        {/* KPI 2 : Ponctualité */}
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-2">
+        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-2.5">
           <div className="flex items-center justify-between text-slate-500 text-xs">
-            <span className="font-semibold">Taux de Ponctualité</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+            <span className="font-semibold">Ponctualité Réelle</span>
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-black text-emerald-600">{periodStats.onTimeRate}%</span>
-            <span className="text-xs font-semibold text-slate-400">à l'heure</span>
+            <span className="text-3xl font-black text-emerald-600">
+              {periodStats.hasArrivalData ? `${periodStats.onTimeRate}%` : '—'}
+            </span>
+            <span className="text-xs font-semibold text-slate-400">
+              {periodStats.hasArrivalData ? "à l'heure" : 'aucune arrivée'}
+            </span>
           </div>
-          <p className="text-[11px] text-slate-400 flex items-center gap-1 pt-1">
-            <span className="text-emerald-600 font-bold">&ge; 95%</span> conforme à la tolérance légale
+          <p className="text-[11px] text-slate-500 pt-0.5">
+            Tolérance configurée : <strong className="text-slate-700">{primarySchedule.toleranceMin} min</strong>
           </p>
         </div>
 
-        {/* KPI 3 : Retards & Alertes */}
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-2">
+        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-2.5">
           <div className="flex items-center justify-between text-slate-500 text-xs">
             <span className="font-semibold">Retards Enregistrés</span>
             <AlertTriangle className="w-4 h-4 text-amber-500" />
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-3xl font-black text-amber-600">{periodStats.lateCount}</span>
-            <span className="text-xs font-semibold text-slate-400">sur la période</span>
+            <span className="text-xs font-semibold text-slate-400">
+              {periodStats.lateCount > 1 ? 'collaborateurs' : 'collaborateur'}
+            </span>
           </div>
-          <p className="text-[11px] text-slate-400 flex items-center gap-1 pt-1">
-            <Link href="/justifications" className="text-blue-600 font-bold hover:underline">
-              Traiter les justifications &rarr;
+          <p className="text-[11px] pt-0.5">
+            <Link href="/justifications" className="text-[#1D4ED8] font-bold hover:underline">
+              {pendingJustifsCount > 0
+                ? `${pendingJustifsCount} justificatif(s) à arbitrer →`
+                : 'Ouvrir les justifications →'}
             </Link>
           </p>
         </div>
 
-        {/* KPI 4 : Volume Horaire Réalisé */}
-        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-2">
+        <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs space-y-2.5">
           <div className="flex items-center justify-between text-slate-500 text-xs">
-            <span className="font-semibold">Volume Réalisé</span>
-            <Clock className="w-4 h-4 text-indigo-500" />
+            <span className="font-semibold">Heures Enregistrées</span>
+            <Clock className="w-4 h-4 text-indigo-600" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-black text-indigo-600">{periodStats.totalHours}h</span>
-            <span className="text-xs font-semibold text-slate-400">heures brutes</span>
+            <span className="text-3xl font-black text-slate-900">{periodStats.totalHours}h</span>
+            <span className="text-xs font-semibold text-slate-400">
+              ({periodStats.totalPunches} pointages)
+            </span>
           </div>
-          <p className="text-[11px] text-slate-400 flex items-center gap-1 pt-1">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-            <span>100% certifiées WGS84</span>
+          <p className="text-[11px] text-slate-500 pt-0.5">
+            <Link href="/releves" className="text-emerald-700 font-bold hover:underline">
+              Voir les relevés de paie &rarr;
+            </Link>
           </p>
         </div>
       </div>
 
-      {/* ==================== BLOCS VISUELS : DONUT & HISTOGRAMME ==================== */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        
-        {/* Donut Chart SVG (4 colonnes) */}
-        <div className="lg:col-span-4 bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
+      {/* ==================== ANALYTIQUE RÉELLE : ASSIDUITÉ & RÉPARTITION ==================== */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Donut d'Assiduité Réelle */}
+        <div className="lg:col-span-4 bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="font-black text-sm text-slate-900">Répartition d'Assiduité</h3>
-            <span className="text-[10px] font-bold text-slate-400 font-mono">{periodStats.label}</span>
+            <h3 className="font-black text-sm text-slate-900">Assiduité sur la période</h3>
+            <span className="text-[11px] font-bold text-[#1D4ED8] bg-blue-50 px-2.5 py-0.5 rounded-full">
+              {periodStats.label}
+            </span>
           </div>
 
-          <div className="flex items-center justify-center py-4">
-            <div className="relative w-40 h-40 flex items-center justify-center">
+          <div className="flex items-center justify-center py-3">
+            <div className="relative w-36 h-36 flex items-center justify-center">
               <svg className="w-full h-full -rotate-90" viewBox="0 0 36 36">
-                <circle cx="18" cy="18" r="15.915" fill="transparent" stroke="#f1f5f9" strokeWidth="3.5" />
-                <circle 
-                  cx="18" cy="18" r="15.915" 
-                  fill="transparent" 
-                  stroke="#10b981" 
-                  strokeWidth="3.5" 
-                  strokeDasharray={`${periodStats.onTimeRate} 100`} 
-                  strokeLinecap="round" 
-                />
-                <circle 
-                  cx="18" cy="18" r="15.915" 
-                  fill="transparent" 
-                  stroke="#f59e0b" 
-                  strokeWidth="3.5" 
-                  strokeDasharray={`${100 - periodStats.onTimeRate} 100`} 
-                  strokeDashoffset={`-${periodStats.onTimeRate}`} 
-                  strokeLinecap="round" 
-                />
+                <circle cx="18" cy="18" r="15.915" fill="transparent" stroke="#F1F5F9" strokeWidth="3.5" />
+                {periodStats.hasArrivalData && (
+                  <>
+                    <circle
+                      cx="18"
+                      cy="18"
+                      r="15.915"
+                      fill="transparent"
+                      stroke="#10B981"
+                      strokeWidth="3.5"
+                      strokeDasharray={`${periodStats.onTimeRate || 0} 100`}
+                      strokeLinecap="round"
+                    />
+                    {(periodStats.onTimeRate || 0) < 100 && (
+                      <circle
+                        cx="18"
+                        cy="18"
+                        r="15.915"
+                        fill="transparent"
+                        stroke="#F59E0B"
+                        strokeWidth="3.5"
+                        strokeDasharray={`${100 - (periodStats.onTimeRate || 0)} 100`}
+                        strokeDashoffset={`-${periodStats.onTimeRate || 0}`}
+                        strokeLinecap="round"
+                      />
+                    )}
+                  </>
+                )}
               </svg>
               <div className="absolute flex flex-col items-center">
-                <span className="text-2xl font-black text-slate-900">{periodStats.onTimeRate}%</span>
-                <span className="text-[10px] font-bold text-slate-400 uppercase">Ponctualité</span>
+                <span className="text-2xl font-black text-slate-900">
+                  {periodStats.hasArrivalData ? `${periodStats.onTimeRate}%` : '—'}
+                </span>
+                <span className="text-[10px] font-bold text-slate-400 uppercase">Ponctuels</span>
               </div>
             </div>
           </div>
 
-          <div className="space-y-2 text-xs pt-2 border-t border-slate-100">
+          <div className="space-y-2 text-xs pt-3 border-t border-slate-100">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-2 text-slate-600">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                Arrivées à l'heure
+                Arrivées conformes
               </span>
-              <span className="font-extrabold text-slate-900">{periodStats.onTimeRate}%</span>
+              <span className="font-extrabold text-slate-900">
+                {periodStats.hasArrivalData
+                  ? `${Math.max(0, periodStats.presentCount - periodStats.lateCount)} agent(s)`
+                  : '0'}
+              </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-2 text-slate-600">
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                Retards enregistrés
+                Retards constatés
               </span>
-              <span className="font-extrabold text-amber-600">{periodStats.lateCount}</span>
+              <span className="font-extrabold text-amber-600">{periodStats.lateCount} agent(s)</span>
             </div>
           </div>
         </div>
 
-        {/* Histogramme d'Influx Arrivées (8 colonnes) */}
-        <div className="lg:col-span-8 bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
+        {/* Distribution réelle des heures d'arrivée */}
+        <div className="lg:col-span-8 bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-black text-sm text-slate-900">Courbe de Fréquentation & Affluence</h3>
-              <p className="text-[11px] text-slate-400">Créneaux de pointage les plus sollicités</p>
+              <h3 className="font-black text-sm text-slate-900">
+                Répartition réelle des arrivées ({primarySchedule.name})
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Comparaison automatique à l’horaire d’ouverture ({primarySchedule.morningStart})
+              </p>
             </div>
-            <span className="text-[11px] font-bold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-xl">
-              Pic : 07h15 - 07h30
+            <span className="text-[11px] font-bold text-slate-600 bg-[#F4F7FD] border border-slate-200 px-3 py-1 rounded-xl">
+              {arrivalBuckets.totalArrivals} arrivée{arrivalBuckets.totalArrivals > 1 ? 's' : ''} analysée{arrivalBuckets.totalArrivals > 1 ? 's' : ''}
             </span>
           </div>
 
-          {/* Histogramme SVG / Bento */}
-          <div className="grid grid-cols-5 gap-3 h-44 items-end pt-4 pb-2 px-2">
-            {[
-              { slot: '07h00', count: 4, height: '35%', highlight: false },
-              { slot: '07h15', count: 12, height: '85%', highlight: true },
-              { slot: '07h30', count: 9, height: '65%', highlight: false },
-              { slot: '07h45', count: 3, height: '25%', highlight: false },
-              { slot: '08h00+', count: 1, height: '15%', highlight: false },
-            ].map((item, idx) => (
-              <div key={idx} className="flex flex-col items-center gap-2 h-full justify-end group">
-                <span className="text-[10px] font-extrabold text-slate-600 group-hover:text-blue-600 transition">
-                  {item.count}
-                </span>
-                <div 
-                  className={`w-full rounded-2xl transition-all duration-300 ${
-                    item.highlight 
-                      ? 'bg-blue-600 shadow-md shadow-blue-500/20' 
-                      : 'bg-slate-100 hover:bg-slate-200'
-                  }`}
-                  style={{ height: item.height }}
-                />
-                <span className="text-[10px] font-mono text-slate-400 font-semibold">{item.slot}</span>
-              </div>
-            ))}
-          </div>
+          {arrivalBuckets.totalArrivals === 0 ? (
+            <div className="flex-1 min-h-[176px] rounded-2xl bg-[#F4F7FD] border border-dashed border-slate-200 flex flex-col items-center justify-center p-6 text-center space-y-2">
+              <Clock className="w-7 h-7 text-slate-400" />
+              <p className="text-xs font-bold text-slate-700">
+                Aucune arrivée enregistrée sur cette période ({periodStats.label})
+              </p>
+              <p className="text-[11px] text-slate-500 max-w-md">
+                Dès les premiers pointages matinaux sur mobile, le graphique se remplira automatiquement selon votre planning de {primarySchedule.morningStart}.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-5 gap-3 h-44 items-end pt-4 pb-1 px-1">
+              {arrivalBuckets.buckets.map((bucket) => {
+                const heightPct =
+                  bucket.count === 0
+                    ? 8
+                    : Math.max(16, Math.round((bucket.count / arrivalBuckets.maxBucket) * 100));
+                return (
+                  <div key={bucket.key} className="flex flex-col items-center gap-1.5 h-full justify-end">
+                    <span className="text-xs font-black text-slate-800">{bucket.count}</span>
+                    <div
+                      className={`w-full max-w-[56px] rounded-xl transition-all duration-300 ${
+                        bucket.count === 0 ? 'bg-slate-100' : bucket.color
+                      }`}
+                      style={{ height: `${heightPct}%` }}
+                    />
+                    <div className="text-center">
+                      <span className="text-[10px] font-bold text-slate-700 block leading-tight">
+                        {bucket.label}
+                      </span>
+                      <span className="text-[9px] font-mono text-slate-400 block">
+                        {bucket.sub}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
-          <div className="flex items-center justify-between text-[11px] text-slate-500 pt-3 border-t border-slate-100">
-            <span>Heure d'ouverture officielle : <strong>07h30</strong></span>
-            <span>Tolérance retard : <strong>15 minutes</strong></span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pt-3 border-t border-slate-100">
+            <span>
+              Ouverture officielle : <strong className="text-slate-800">{primarySchedule.morningStart}</strong>
+            </span>
+            <span>
+              Tolérance : <strong className="text-slate-800">{primarySchedule.toleranceMin} minutes</strong>
+            </span>
           </div>
         </div>
       </div>
 
-      {/* ==================== FLUX ÉPURÉ : DERNIÈRES ACTIVITÉS & FOCUS RADAR ==================== */}
+      {/* ==================== COLONNES ÉQUILIBRÉES : FLUX LIVE + PILOTAGE ENTREPRISE ==================== */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        
-        {/* Colonne Gauche : Dernières Activités (7 colonnes) */}
+        {/* Colonne Gauche : Flux en direct */}
         <div className="lg:col-span-7 bg-white rounded-3xl border border-slate-200/80 shadow-xs p-6 space-y-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
-              <h3 className="font-black text-sm text-slate-900">Dernières Activités en Direct</h3>
+            <div className="flex items-center gap-2.5">
+              <span className="relative flex h-2.5 w-2.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+              </span>
+              <h3 className="font-black text-sm text-slate-900">Derniers Pointages en Direct</h3>
             </div>
-            <Link 
-              href="/pointages" 
-              className="text-xs font-bold text-blue-600 hover:text-blue-800 transition flex items-center gap-1"
+            <Link
+              href="/pointages"
+              className="text-xs font-bold text-[#1D4ED8] hover:underline flex items-center gap-1"
             >
-              <span>Voir tout le journal</span>
+              <span>Tout afficher</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
 
-          {/* Liste compacte des 5 derniers pointages */}
           {punches.length > 0 ? (
             <div className="divide-y divide-slate-100">
-              {punches.slice(0, 5).map((punch) => (
-                <div 
-                  key={punch.id} 
+              {punches.slice(0, 6).map((punch) => (
+                <div
+                  key={punch.id}
                   onClick={() => setSelectedPunch(punch)}
-                  className="py-3 flex items-center justify-between hover:bg-slate-50/60 p-2 rounded-2xl transition cursor-pointer group"
+                  className="py-3 px-2 -mx-2 flex items-center justify-between hover:bg-[#F4F7FD] rounded-2xl transition cursor-pointer group"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-xs shrink-0 font-bold ${
-                      punch.punch_type === 'CHECK_IN' ? 'bg-emerald-100 text-emerald-700' :
-                      punch.punch_type === 'CHECK_OUT' ? 'bg-blue-100 text-blue-700' :
-                      'bg-amber-100 text-amber-700'
-                    }`}>
-                      {punch.punch_type === 'CHECK_IN' ? <LogIn className="w-4 h-4" /> :
-                       punch.punch_type === 'CHECK_OUT' ? <LogOut className="w-4 h-4" /> :
-                       <Coffee className="w-4 h-4" />}
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center text-xs shrink-0 font-bold ${
+                        punch.punch_type === 'CHECK_IN'
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : punch.punch_type === 'CHECK_OUT'
+                            ? 'bg-blue-100 text-[#1D4ED8]'
+                            : 'bg-amber-100 text-amber-700'
+                      }`}
+                    >
+                      {punch.punch_type === 'CHECK_IN' ? (
+                        <LogIn className="w-4 h-4" />
+                      ) : punch.punch_type === 'CHECK_OUT' ? (
+                        <LogOut className="w-4 h-4" />
+                      ) : (
+                        <Coffee className="w-4 h-4" />
+                      )}
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="font-bold text-xs text-slate-900 truncate group-hover:text-blue-600 transition">
+                        <span className="font-bold text-xs text-slate-900 truncate group-hover:text-[#1D4ED8] transition">
                           {punch.name}
                         </span>
                         {punch.matricule && (
-                          <span className="font-mono text-[9px] text-slate-400 bg-slate-100 px-1 py-0.5 rounded">
+                          <span className="font-mono text-[9px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
                             {punch.matricule}
                           </span>
                         )}
                       </div>
-                      <span className="text-[10px] text-slate-400 block truncate">
+                      <span className="text-[11px] text-slate-400 block truncate">
                         {punch.site_name} • {punch.distance}
                       </span>
                     </div>
@@ -642,61 +890,58 @@ export default function DashboardPage() {
 
                   <div className="flex items-center gap-3 shrink-0">
                     <div className="text-right">
-                      <span className="font-mono font-bold text-xs text-slate-800 block">{punch.time}</span>
-                      <span className={`text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full ${
-                        punch.status === 'VALIDATED' ? 'bg-emerald-100 text-emerald-800' :
-                        punch.status === 'LATE' ? 'bg-amber-100 text-amber-800' :
-                        'bg-rose-100 text-rose-800'
-                      }`}>
-                        {punch.status === 'VALIDATED' ? 'Conforme' : punch.status === 'LATE' ? 'Retard' : 'Alerte'}
+                      <span className="font-mono font-bold text-xs text-slate-800 block">
+                        {punch.time}
+                      </span>
+                      <span
+                        className={`text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                          punch.status === 'VALIDATED'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : punch.status === 'LATE'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-rose-100 text-rose-800'
+                        }`}
+                      >
+                        {punch.status === 'VALIDATED'
+                          ? 'Conforme'
+                          : punch.status === 'LATE'
+                            ? 'Retard'
+                            : 'Alerte'}
                       </span>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-blue-600 group-hover:translate-x-0.5 transition" />
+                    <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-[#1D4ED8] transition" />
                   </div>
                 </div>
               ))}
             </div>
           ) : (
-            <div className="py-10 px-4 text-center rounded-2xl bg-slate-50 border border-dashed border-slate-200 space-y-3">
-              <Clock className="w-9 h-9 text-slate-400 mx-auto" />
+            <div className="py-12 px-4 text-center rounded-2xl bg-[#F4F7FD] border border-dashed border-slate-200 space-y-3">
+              <Clock className="w-8 h-8 text-slate-400 mx-auto" />
               <div>
-                <p className="text-sm font-bold text-slate-700">Aucun pointage pour le moment</p>
-                <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                  Les pointages de vos collaborateurs s'afficheront ici en direct dès qu'ils auront validé leur présence sur mobile.
+                <p className="text-sm font-bold text-slate-800">Aucun pointage reçu pour le moment</p>
+                <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto leading-relaxed">
+                  Dès qu’un collaborateur se pointe sur site avec l’app Watillo, sa présence apparaît ici en direct.
                 </p>
               </div>
               <Link
                 href="/employes"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-sm transition"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D4ED8] hover:bg-blue-700 text-white font-bold text-xs shadow-sm transition"
               >
-                <span>Ajouter un collaborateur &rarr;</span>
+                <span>Gérer mes collaborateurs &rarr;</span>
               </Link>
             </div>
           )}
-
-          {/* Lien d'exploration du grand journal */}
-          <div className="pt-2">
-            <Link
-              href="/pointages"
-              className="w-full flex items-center justify-center gap-2 bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold text-xs py-2.5 rounded-2xl border border-slate-200/80 transition"
-            >
-              <span>Accéder à l'historique complet et filtres avancés</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
         </div>
 
-        {/* Colonne Droite : Focus Radar & Alertes (5 colonnes) */}
+        {/* Colonne Droite : Focus dernier pointage + Santé Organisation + 4 Raccourcis */}
         <div className="lg:col-span-5 space-y-4">
-          
-          {/* Carte Focus Dernier Pointage */}
-          <div className="bg-gradient-to-br from-slate-900 to-slate-950 text-white rounded-3xl p-6 shadow-md space-y-4 border border-slate-800">
+          <div className="bg-gradient-to-br from-[#0B1224] to-[#13224A] text-white rounded-3xl p-6 shadow-md space-y-4 border border-slate-800">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+              <span className="text-[10px] uppercase font-bold tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
                 Dernier Pointage Reçu
               </span>
-              <span className="font-mono text-xs text-slate-400">
-                {latestPunch ? `${latestPunch.time} UTC` : 'En attente'}
+              <span className="font-mono text-xs text-slate-300">
+                {latestPunch ? latestPunch.time : 'En attente'}
               </span>
             </div>
 
@@ -704,86 +949,125 @@ export default function DashboardPage() {
               <>
                 <div>
                   <h4 className="font-black text-lg text-white">{latestPunch.name}</h4>
-                  <p className="text-xs text-slate-400">{latestPunch.role} • {latestPunch.site_name}</p>
+                  <p className="text-xs text-slate-300">
+                    {latestPunch.role} • {latestPunch.site_name}
+                  </p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 text-xs font-mono pt-2 border-t border-slate-800">
-                  <div className="bg-slate-800/60 p-2.5 rounded-xl border border-slate-700/50">
-                    <span className="text-[10px] text-slate-400 block">Distance Centoïde</span>
-                    <span className="text-emerald-400 font-bold">{latestPunch.distance}</span>
+                <div className="grid grid-cols-2 gap-2.5 text-xs font-mono pt-2 border-t border-white/10">
+                  <div className="bg-white/5 p-2.5 rounded-xl border border-white/10">
+                    <span className="text-[10px] text-slate-400 block">Position Site</span>
+                    <span className="text-emerald-300 font-bold">{latestPunch.distance}</span>
                   </div>
-                  <div className="bg-slate-800/60 p-2.5 rounded-xl border border-slate-700/50">
-                    <span className="text-[10px] text-slate-400 block">Smartphone Scellé</span>
-                    <span className="text-slate-200 font-bold truncate block">{latestPunch.device}</span>
+                  <div className="bg-white/5 p-2.5 rounded-xl border border-white/10">
+                    <span className="text-[10px] text-slate-400 block">Smartphone</span>
+                    <span className="text-slate-100 font-bold truncate block">{latestPunch.device}</span>
                   </div>
                 </div>
 
                 <button
+                  type="button"
                   onClick={() => setSelectedPunch(latestPunch)}
-                  className="w-full flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs py-2 rounded-xl transition"
+                  className="w-full flex items-center justify-center gap-1.5 bg-[#2563EB] hover:bg-blue-600 text-white font-bold text-xs py-2.5 rounded-xl transition cursor-pointer"
                 >
-                  <span>Inspecter le certificat WGS84</span>
+                  <span>Inspecter le justificatif complet</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </>
             ) : (
-              <div className="py-4 text-center space-y-2">
-                <Clock className="w-8 h-8 text-slate-600 mx-auto" />
-                <p className="text-xs font-bold text-slate-300">Aucun pointage aujourd'hui</p>
-                <p className="text-[11px] text-slate-500">
-                  Dès qu'un collaborateur aura validé son arrivée via l'application mobile, sa position satellite apparaîtra ici en temps réel.
+              <div className="py-3 space-y-1.5">
+                <p className="text-xs font-bold text-white">Prêt à recevoir les pointages</p>
+                <p className="text-[11px] text-slate-300 leading-relaxed">
+                  Partagez le code <strong className="text-amber-300 font-mono">{orgMeta.code || 'ORG-...'}</strong> et l’APK Watillo à vos équipes.
                 </p>
               </div>
             )}
           </div>
 
-          {/* Raccourcis Rapides vers les Modules Clés */}
-          <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-5 space-y-3">
-            <h4 className="font-black text-xs text-slate-900 uppercase tracking-wider">
-              Accès Rapides & Opérations
-            </h4>
+          {/* Santé Organisation & Raccourcis Rapides 2x2 */}
+          <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Award className="w-4 h-4 text-[#1D4ED8]" />
+                <span className="text-xs font-black text-slate-900">{planInfo.plan.name}</span>
+              </div>
+              <Link
+                href="/parametres?tab=abonnement"
+                className="text-[11px] font-bold text-[#1D4ED8] hover:underline"
+              >
+                {planInfo.maxEmployees === null
+                  ? `${totalEmployeesCount} / Illimité`
+                  : `${totalEmployeesCount} / ${planInfo.maxEmployees} places`}
+              </Link>
+            </div>
 
-            <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
               <Link
                 href="/employes"
-                className="p-3 bg-slate-50 hover:bg-blue-50/50 rounded-2xl border border-slate-100 transition group"
+                className="p-3 bg-[#F4F7FD] hover:bg-blue-50/70 rounded-2xl border border-slate-200/70 transition group"
               >
-                <Users className="w-4 h-4 text-blue-600 mb-1" />
-                <span className="font-bold text-slate-900 block group-hover:text-blue-600 transition">Effectif</span>
-                <span className="text-[10px] text-slate-400">Import Excel / 500+</span>
+                <Users className="w-4 h-4 text-[#1D4ED8] mb-1.5" />
+                <span className="font-bold text-slate-900 block group-hover:text-[#1D4ED8] transition">
+                  Effectif ({totalEmployeesCount})
+                </span>
+                <span className="text-[10px] text-slate-500">Ajouter / Enrôler</span>
               </Link>
 
               <Link
-                href="/releves"
-                className="p-3 bg-slate-50 hover:bg-emerald-50/50 rounded-2xl border border-slate-100 transition group"
+                href="/parametres?tab=sites"
+                className="p-3 bg-[#F4F7FD] hover:bg-blue-50/70 rounded-2xl border border-slate-200/70 transition group"
               >
-                <FileSpreadsheet className="w-4 h-4 text-emerald-600 mb-1" />
-                <span className="font-bold text-slate-900 block group-hover:text-emerald-600 transition">Relevés Paie</span>
-                <span className="text-[10px] text-slate-400">Exports XLSX & HS</span>
+                <MapPin className="w-4 h-4 text-emerald-600 mb-1.5" />
+                <span className="font-bold text-slate-900 block group-hover:text-emerald-700 transition">
+                  Sites ({sitesCount})
+                </span>
+                <span className="text-[10px] text-slate-500">Zones GPS &amp; Wi-Fi</span>
+              </Link>
+
+              <Link
+                href="/classement"
+                className="p-3 bg-[#F4F7FD] hover:bg-amber-50/70 rounded-2xl border border-slate-200/70 transition group"
+              >
+                <Trophy className="w-4 h-4 text-amber-500 mb-1.5" />
+                <span className="font-bold text-slate-900 block group-hover:text-amber-700 transition">
+                  Cartes VIP
+                </span>
+                <span className="text-[10px] text-slate-500">Classement &amp; Scores</span>
+              </Link>
+
+              <Link
+                href="/justifications"
+                className="p-3 bg-[#F4F7FD] hover:bg-blue-50/70 rounded-2xl border border-slate-200/70 transition group"
+              >
+                <ClipboardCheck className="w-4 h-4 text-indigo-600 mb-1.5" />
+                <span className="font-bold text-slate-900 block group-hover:text-indigo-700 transition">
+                  Arbitrage ({pendingJustifsCount})
+                </span>
+                <span className="text-[10px] text-slate-500">Retards &amp; Congés</span>
               </Link>
             </div>
           </div>
         </div>
       </div>
 
-      {/* ==================== MODAL TÉLÉMESURE DÉTAILLÉE ==================== */}
+      {/* ==================== MODAL DÉTAIL POINTAGE ==================== */}
       {selectedPunch && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white rounded-3xl shadow-2xl max-w-lg w-full p-6 sm:p-7 space-y-5 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-lg w-full p-6 space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center">
+                <div className="w-10 h-10 rounded-2xl bg-blue-100 text-[#1D4ED8] flex items-center justify-center font-bold">
                   <ShieldCheck className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-black text-base text-slate-900">Certificat d'Inviolabilité Légale</h3>
-                  <p className="text-xs text-slate-500">Télémétrie satellite, signature matérielle et Wi-Fi</p>
+                  <h3 className="font-black text-base text-slate-900">Détail du Pointage Certifié</h3>
+                  <p className="text-xs text-slate-500">Preuve horodatée, zone et appareil lié</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedPunch(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition"
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -797,53 +1081,47 @@ export default function DashboardPage() {
                 </div>
                 {selectedPunch.matricule && (
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Matricule Officiel :</span>
-                    <span className="font-mono font-bold text-blue-600">{selectedPunch.matricule}</span>
+                    <span className="text-slate-400">Matricule :</span>
+                    <span className="font-mono font-bold text-[#1D4ED8]">{selectedPunch.matricule}</span>
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Horodatage Invariant UTC :</span>
+                  <span className="text-slate-400">Date &amp; Heure :</span>
                   <span className="font-mono font-bold text-slate-800">{selectedPunch.full_date}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Site Déclaré :</span>
+                  <span className="text-slate-400">Site :</span>
                   <span className="font-semibold text-slate-700">{selectedPunch.site_name}</span>
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                  Scellement Satellite WGS84
-                </span>
-                <div className="grid grid-cols-2 gap-2 font-mono">
-                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                    <span className="text-slate-400 block text-[10px]">Coordonnées GPS</span>
-                    <span className="font-bold text-slate-800">{selectedPunch.latitude}, {selectedPunch.longitude}</span>
-                  </div>
-                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
-                    <span className="text-slate-400 block text-[10px]">Distance Centoïde</span>
-                    <span className="font-bold text-emerald-600">{selectedPunch.distance}</span>
-                  </div>
+              <div className="grid grid-cols-2 gap-2 font-mono">
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                  <span className="text-slate-400 block text-[10px]">Position GPS</span>
+                  <span className="font-bold text-slate-800">
+                    {selectedPunch.latitude.toFixed(5)}, {selectedPunch.longitude.toFixed(5)}
+                  </span>
+                </div>
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                  <span className="text-slate-400 block text-[10px]">Distance Site</span>
+                  <span className="font-bold text-emerald-600">{selectedPunch.distance}</span>
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                  Identité de l'Appareil & Réseau
-                </span>
-                <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 space-y-1.5 font-mono text-[11px]">
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Modèle Smartphone :</span>
-                    <span className="font-semibold text-slate-800">{selectedPunch.device}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Hardware ID :</span>
-                    <span className="font-bold text-blue-600">{selectedPunch.device_id}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Signature BSSID :</span>
-                    <span className="font-semibold text-slate-800">{selectedPunch.wifi_bssid || 'Zone Satellite Dédiée'}</span>
-                  </div>
+              <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-100 space-y-1.5 font-mono text-[11px]">
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Modèle :</span>
+                  <span className="font-semibold text-slate-800">{selectedPunch.device}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Identifiant matériel :</span>
+                  <span className="font-bold text-[#1D4ED8]">{selectedPunch.device_id}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Réseau Wi-Fi :</span>
+                  <span className="font-semibold text-slate-800">
+                    {selectedPunch.wifi_bssid || 'Zone GPS validée'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -852,7 +1130,7 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => setSelectedPunch(null)}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition"
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition cursor-pointer"
               >
                 Fermer
               </button>

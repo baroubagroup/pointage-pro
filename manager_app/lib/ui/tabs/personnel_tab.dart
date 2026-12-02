@@ -864,6 +864,11 @@ class _PersonnelTabState extends State<PersonnelTab> {
           final mat = emp['employee_matricule']?.toString() ?? 'N/A';
           final enrolled = emp['is_enrolled'] == true;
           final hasDevice = (emp['bound_device_id']?.toString().isNotEmpty ?? false);
+          final devModel = emp['device_model']?.toString() ?? '';
+          final isSelfRequestAwaitingApproval = !enrolled &&
+              (hasDevice ||
+                  mat.startsWith('REQ-') ||
+                  devModel == 'En attente approbation RH');
           final token = emp['enrollment_token']?.toString() ?? '';
           final siteName = (emp['pointage_establishments'] as Map<String, dynamic>?)?['name']?.toString() ?? 'Site Principal';
           final hasFace = (emp['face_embedding_vector']?.toString().isNotEmpty ?? false);
@@ -900,13 +905,25 @@ class _PersonnelTabState extends State<PersonnelTab> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
-                        color: enrolled ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+                        color: enrolled
+                            ? const Color(0xFFECFDF5)
+                            : isSelfRequestAwaitingApproval
+                                ? const Color(0xFFFFFBEB)
+                                : const Color(0xFFF1F5F9),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Text(
-                        enrolled ? 'Actif' : 'En attente',
+                        enrolled
+                            ? 'Actif'
+                            : isSelfRequestAwaitingApproval
+                                ? 'À approuver'
+                                : 'Attente activation',
                         style: TextStyle(
-                          color: enrolled ? const Color(0xFF047857) : const Color(0xFFB45309),
+                          color: enrolled
+                              ? const Color(0xFF047857)
+                              : isSelfRequestAwaitingApproval
+                                  ? const Color(0xFFB45309)
+                                  : const Color(0xFF475569),
                           fontSize: 9.5,
                           fontWeight: FontWeight.w900,
                         ),
@@ -919,7 +936,7 @@ class _PersonnelTabState extends State<PersonnelTab> {
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    if (!enrolled)
+                    if (isSelfRequestAwaitingApproval)
                       _smallActionBtn('Approuver', Icons.check_circle_outline, const Color(0xFF059669), () async {
                         await _api.approvePendingEmployee(widget.session.orgId, empId, name);
                         widget.onToast('✓ Accès approuvé pour $name !');

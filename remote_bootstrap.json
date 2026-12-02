@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updated_at": "2026-11-30T08:40:00Z",
+  "updated_at": "2026-12-02T14:30:00Z",
   "supabase_url": "https://ylrnxuphtaoazlhlmnsd.supabase.co",
   "supabase_anon_key": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlscm54dXBodGFvYXpsaGxtbnNkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYzMDc3NDgsImV4cCI6MjEwMTg4Mzc0OH0._F9Kr-vgD_nahWhVfYJDhP8xRhDw_HyukIHWw5yOC8g",
   "api_base_url": "https://watillo-pro.vercel.app",
@@ -13,26 +13,27 @@
   "app": {
     "name": "Watillo (Application Collaborateur)",
     "package": "com.barouba.pointage_mobile",
-    "currentVersion": "1.2.4",
-    "versionCode": 16,
-    "minSupportedVersion": "1.2.4",
+    "currentVersion": "1.2.5",
+    "versionCode": 17,
+    "minSupportedVersion": "1.2.5",
     "isUpdateRequired": true,
-    "releaseDate": "2026-11-30",
+    "releaseDate": "2026-12-02",
     "apkDownloadUrl": "https://watillo-pro.vercel.app/api/app/download?app=employe",
     "apkDirectUrl": "https://watillo-pro.vercel.app/apk/watillo-employe.apk",
     "changelog": [
-      "Notifications Push visibles et sonores même écran éteint ou verrouillé (réveil d'écran + VISIBILITY_PUBLIC)",
-      "Connexion native vers https://watillo-pro.vercel.app + exemption batterie pour réception en veille",
-      "Signalement anti-fraude SHA-256 immédiat vers le Gérant dès détection Fake GPS (+ file hors-ligne)",
-      "Verrouillage visuel et technique strict 30 min avant l'heure prévue (ex: 06h30 pour 07h00)"
+      "Support Multi-Entreprises complet avec sélecteur instantané et isolation par organisation",
+      "Jetons d'activation cryptographiques WTL-XXXX-XXXX-XXXX haute sécurité (correspondance exacte)",
+      "Onglet Activité 100 % connecté aux données réelles + navigation de période fonctionnelle",
+      "Cartes de Ponctualité VIP texturées carbone/métal & icônes vectorielles SVG haute netteté"
     ]
   },
   "managerApp": {
     "name": "Watillo Gérant (Application Dirigeant)",
     "package": "com.barouba.watillo_gerant",
-    "currentVersion": "1.2.2",
-    "versionCode": 5,
-    "releaseDate": "2026-11-30",
+    "currentVersion": "1.2.3",
+    "versionCode": 6,
+    "minSupportedVersion": "1.2.3",
+    "releaseDate": "2026-12-02",
     "apkDownloadUrl": "https://watillo-pro.vercel.app/api/app/download?app=gerant",
     "apkDirectUrl": "https://watillo-pro.vercel.app/apk/watillo-gerant.apk"
   }

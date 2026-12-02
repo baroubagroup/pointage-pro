@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Header } from '@/components/header';
 import { createClient } from '@/lib/supabase/client';
 import { checkEmployeeQuota } from '@/lib/plans';
+import { generateSecureEnrollmentToken } from '@/lib/auth-crypto';
 import Link from 'next/link';
 import * as XLSX from 'xlsx';
 import { 
@@ -26,7 +27,6 @@ import {
   ArrowRight,
   FileCheck,
   Check,
-  Sparkles,
   Users,
   Wand2,
   Link2,
@@ -231,7 +231,7 @@ export default function EmployeesPage() {
             shift: shiftInfo,
             device: d.device_model ? `${d.device_model} (Lié)` : 'En attente d\'activation',
             isBound: Boolean(d.bound_device_id || d.is_enrolled),
-            token: d.enrollment_token || 'PPRO-TOKEN'
+            token: d.enrollment_token || 'WTL-EN-ATTENTE'
           };
         });
         setEmployees(mapped);
@@ -281,7 +281,7 @@ export default function EmployeesPage() {
       return;
     }
 
-    const token = 'PPRO-' + Math.floor(100000 + Math.random() * 900000);
+    const token = generateSecureEnrollmentToken();
     const matricule = 'OUA-2026-00' + (employees.length + 1);
 
     const siteObj = establishments.find(s => s.id === selectedSiteId);
@@ -314,7 +314,7 @@ export default function EmployeesPage() {
         schedule_id: selectedScheduleId || (schedules[0]?.id || null),
         full_name: newName.trim(),
         employee_matricule: matricule,
-        email: `${newName.toLowerCase().replace(/[^a-z0-9]/g, '')}@pointagepro.bf`,
+        email: `${newName.toLowerCase().replace(/[^a-z0-9]/g, '')}@watillo.app`,
         phone: newPhone,
         role: 'EMPLOYEE',
         enrollment_token: token,
@@ -376,7 +376,7 @@ export default function EmployeesPage() {
     const ws = XLSX.utils.json_to_sheet(templateData);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Effectif_A_Importer');
-    XLSX.writeFile(wb, 'modele_import_pointagepro.xlsx');
+    XLSX.writeFile(wb, 'modele_import_watillo.xlsx');
   };
 
   // 2. Télécharger en CSV
@@ -390,7 +390,7 @@ export default function EmployeesPage() {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement("a");
     link.setAttribute("href", encodedUri);
-    link.setAttribute("download", "modele_import_pointagepro.csv");
+    link.setAttribute("download", "modele_import_watillo.csv");
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -527,8 +527,7 @@ export default function EmployeesPage() {
       for (let i = 0; i < total; i += batchSize) {
         const batch = massValidRows.slice(i, i + batchSize);
         const recordsToInsert = batch.map((r) => {
-          const randNum = Math.floor(100000 + Math.random() * 900000);
-          const token = `PPRO-${randNum}`;
+          const token = generateSecureEnrollmentToken();
           const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
           
           newlyCreated.push({
@@ -546,7 +545,7 @@ export default function EmployeesPage() {
             schedule_id: scheduleId,
             full_name: r.fullName,
             employee_matricule: r.matricule,
-            email: `${r.matricule.toLowerCase().replace(/[^a-z0-9]/g, '')}@pointagepro.bf`,
+            email: `${r.matricule.toLowerCase().replace(/[^a-z0-9]/g, '')}@watillo.app`,
             phone: r.telephone,
             role: r.role === 'Elève' ? 'EMPLOYEE' : 'EMPLOYEE',
             department: r.classe,
@@ -586,7 +585,7 @@ export default function EmployeesPage() {
     const ws = XLSX.utils.json_to_sheet(massGeneratedList);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Tokens_Activation');
-    XLSX.writeFile(wb, `pointagepro_tokens_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(wb, `watillo_acces_equipe_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
   const handleUnbindDevice = async (id: string) => {
@@ -730,43 +729,21 @@ export default function EmployeesPage() {
   return (
     <div className="space-y-6">
       <Header
-        title="Employés & Enrôlement Sécurisé"
-        subtitle="Gestion des collaborateurs, contrôle de quota par forfait, affectation des plannings et liaison matérielle unique"
+        title="Personnel & Effectif"
+        subtitle="Gestion des collaborateurs, contrôle de quota par forfait et activation mobile"
         actionButton={
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={fetchEmployeesAndConfig}
               disabled={loading}
-              className="p-2 text-slate-500 hover:text-slate-700 bg-white border border-slate-200 rounded-xl transition shadow-sm"
-              title="Rafraîchir depuis Supabase"
+              className="p-2 text-slate-600 hover:text-slate-900 bg-white border border-slate-200/90 rounded-xl transition cursor-pointer"
+              title="Rafraîchir l'effectif"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
             <button
-              onClick={() => {
-                setQuotaError(null);
-                setMassStep('upload');
-                setMassValidRows([]);
-                setMassInvalidRows([]);
-                setMassImportProgress(0);
-                setMassGeneratedList([]);
-                setShowMassModal(true);
-              }}
-              className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl transition shadow-sm"
-              title="Importer en 1 clic des élèves ou collaborateurs depuis Excel / CSV avec pré-validation"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>📊 Import en Masse (Excel/CSV)</span>
-            </button>
-            <button
-              onClick={() => openScanModal()}
-              className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl transition shadow-sm"
-              title="Scanner le QR affiché sur le téléphone du collaborateur (Mode Inversé)"
-            >
-              <Scan className="w-3.5 h-3.5" />
-              <span>📲 Enrôler par Scan Caméra</span>
-            </button>
-            <button
+              type="button"
               onClick={() => {
                 if (!canAddMore) {
                   setQuotaError(checkEmployeeQuota(orgSecurityConfig, employees.length, 1).reason || 'Quota atteint.');
@@ -775,9 +752,9 @@ export default function EmployeesPage() {
                 setQuotaError(null);
                 setShowAddModal(true);
               }}
-              className={`flex items-center gap-2 font-bold text-xs px-4 py-2 rounded-xl transition shadow-sm ${
+              className={`flex items-center gap-2 font-bold text-xs px-4 py-2 rounded-xl transition shadow-sm cursor-pointer ${
                 canAddMore
-                  ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                  ? 'bg-[#1D4ED8] hover:bg-blue-700 text-white'
                   : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
               }`}
             >
@@ -860,12 +837,39 @@ export default function EmployeesPage() {
 
       {/* Tableau des Employés */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <h3 className="font-bold text-slate-800 text-sm">Effectif Enregistré</h3>
             <span className="bg-slate-100 text-slate-600 text-xs px-2 py-0.5 rounded-full font-semibold">
-              {employees.length} collaborateurs
+              {employees.length} collaborateur{employees.length > 1 ? 's' : ''}
             </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setQuotaError(null);
+                setMassStep('upload');
+                setMassValidRows([]);
+                setMassInvalidRows([]);
+                setMassImportProgress(0);
+                setMassGeneratedList([]);
+                setShowMassModal(true);
+              }}
+              className="flex items-center gap-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs px-3 py-2 rounded-xl transition cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Import Excel / CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openScanModal()}
+              className="flex items-center gap-1.5 bg-blue-50 hover:bg-blue-100 text-[#1D4ED8] border border-blue-200 font-bold text-xs px-3 py-2 rounded-xl transition cursor-pointer"
+            >
+              <Scan className="w-3.5 h-3.5" />
+              <span>Enrôler par Scan</span>
+            </button>
           </div>
         </div>
 
@@ -1219,9 +1223,9 @@ export default function EmployeesPage() {
             <div className="p-4 sm:p-5 bg-gradient-to-br from-blue-50 via-indigo-50/50 to-white rounded-2xl border border-blue-200/80 shadow-xs space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-blue-600" />
+                  <Link2 className="w-4 h-4 text-blue-600" />
                   <span className="text-xs font-black uppercase tracking-wider text-blue-900">
-                    Lien Magique d&apos;Enrôlement Mobile
+                    Lien d&apos;Enrôlement Mobile Direct
                   </span>
                 </div>
                 <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-full">
@@ -1338,10 +1342,10 @@ export default function EmployeesPage() {
                 </div>
                 <div>
                   <h3 className="font-extrabold text-base text-slate-900">
-                    Importation en Masse Sécurisée (500+ Utilisateurs)
+                    Importation en Masse (Excel / CSV)
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Écoles, entreprises et grands événements • Sas de pré-validation anti-doublon
+                    Pré-validation automatique anti-doublon et respect du quota de votre forfait
                   </p>
                 </div>
               </div>
@@ -1539,8 +1543,8 @@ export default function EmployeesPage() {
               {/* ÉTAPE 3 : EN COURS D'IMPORTATION */}
               {massStep === 'importing' && (
                 <div className="py-10 text-center space-y-4">
-                  <div className="w-14 h-14 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center mx-auto animate-pulse">
-                    <Sparkles className="w-7 h-7 animate-spin" />
+                  <div className="w-14 h-14 rounded-2xl bg-blue-100 text-blue-600 flex items-center justify-center mx-auto">
+                    <RefreshCw className="w-7 h-7 animate-spin" />
                   </div>
                   <div>
                     <h3 className="font-extrabold text-base text-slate-900">

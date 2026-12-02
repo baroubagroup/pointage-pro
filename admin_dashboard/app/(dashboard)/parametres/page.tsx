@@ -27,7 +27,7 @@ import {
   GraduationCap,
   Briefcase,
   Ticket,
-  Sparkles,
+  Award,
   CalendarDays,
   Trash2,
   Users,
@@ -485,7 +485,7 @@ function ParametresContent() {
       const dlUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = dlUrl;
-      a.download = `Backup_PointagePro_${orgCode}_${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `Backup_Watillo_${orgCode}_${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1546,7 +1546,7 @@ function ParametresContent() {
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
             }`}
           >
-            <Sparkles className="w-4 h-4" />
+            <Award className="w-4 h-4" />
             <span>Abonnement &amp; Quotas</span>
           </button>
 
@@ -1602,7 +1602,7 @@ function ParametresContent() {
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-blue-600" />
+                  <Briefcase className="w-4 h-4 text-blue-600" />
                   Secteur d'Activité & Profil Métier
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -1846,8 +1846,8 @@ function ParametresContent() {
                       title="Générer un format canonique aléatoire haute entropie (1× / 24h)"
                       className="flex-1 sm:flex-none px-4 py-3.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold rounded-2xl transition flex items-center justify-center gap-2 cursor-pointer border border-indigo-200 shadow-2xs hover:shadow-xs active:scale-[0.98]"
                     >
-                      <Sparkles className="w-4 h-4 text-indigo-600" />
-                      <span>⚡ Régénérer Code</span>
+                      <RefreshCw className="w-4 h-4 text-indigo-600" />
+                      <span>Régénérer Code</span>
                     </button>
                   )}
 
@@ -2244,7 +2244,7 @@ function ParametresContent() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-[#1D4ED8] bg-blue-50 border border-blue-200 px-3 py-1 rounded-full">
-                    <Sparkles className="w-3.5 h-3.5" />
+                    <Award className="w-3.5 h-3.5" />
                     <span>{resolved.plan.name} actif</span>
                   </span>
                   <h3 className="text-xl font-black text-slate-900 mt-2">
@@ -2753,7 +2753,7 @@ function ParametresContent() {
                     title="Charger les 5 jours fériés légaux de référence 2026"
                     className="flex-1 md:flex-none flex items-center justify-center gap-1.5 px-3 py-2.5 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl transition border border-slate-200 cursor-pointer"
                   >
-                    <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                    <CalendarDays className="w-3.5 h-3.5 text-emerald-600" />
                     <span>Fériés Légaux 2026</span>
                   </button>
                 </div>
@@ -4319,17 +4319,17 @@ function ParametresContent() {
                   {orgName}
                 </h1>
                 <p className="text-xs text-slate-500 font-medium">
-                  Dispositif Officiel de Pointage & Gestion de Présence Décentralisée • PointagePro
+                  Dispositif Officiel de Pointage &amp; Gestion de Présence • Watillo Enterprise
                 </p>
               </div>
 
               {/* Titre d'instruction */}
               <div className="text-center space-y-1">
                 <h2 className="text-lg font-extrabold text-blue-900">
-                  📱 Connectez votre Smartphone en 3 Secondes
+                  Connectez votre Smartphone en 3 Secondes
                 </h2>
                 <p className="text-xs text-slate-600 max-w-md mx-auto">
-                  Scannez le QR Code ci-dessous avec votre appareil photo ou l'application PointagePro pour lier votre téléphone.
+                  Scannez le QR Code ci-dessous avec votre appareil photo ou l&apos;application Watillo pour lier votre téléphone.
                 </p>
               </div>
 

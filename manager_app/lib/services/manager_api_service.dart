@@ -41,6 +41,17 @@ class ManagerApiService {
   factory ManagerApiService() => _instance;
   ManagerApiService._internal();
 
+  static final Random _secureRand = Random.secure();
+  static const String _tokenAlphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+
+  static String generateSecureEnrollmentToken() {
+    final chars = List<String>.generate(
+      12,
+      (_) => _tokenAlphabet[_secureRand.nextInt(_tokenAlphabet.length)],
+    ).join();
+    return 'WTL-${chars.substring(0, 4)}-${chars.substring(4, 8)}-${chars.substring(8, 12)}';
+  }
+
   /// Traduit tout code d'alerte anti-fraude (mobile_app v1.2+ / backend) en libellé lisible.
   static String translateFraudReason(String? reasonCode, [String? reasonLabel]) {
     final cleanLabel = reasonLabel?.trim() ?? '';
@@ -226,48 +237,102 @@ class ManagerApiService {
     await db.delete('manager_session');
   }
 
-  Future<List<Map<String, dynamic>>> fetchOrganizations() async {
-    try {
-      final resp = await http
-          .get(
-            Uri.parse('$_supabaseUrl/rest/v1/pointage_organizations?select=id,name,org_code,created_at&order=created_at.desc&limit=10'),
-            headers: _headers,
-          )
-          .timeout(const Duration(seconds: 8));
-      if (resp.statusCode == 200) {
-        return List<Map<String, dynamic>>.from(jsonDecode(resp.body));
-      }
-    } catch (e) {
-      debugPrint('Erreur fetchOrganizations: $e');
+  Future<ManagerSession> signInWithEmailAndPassword({
+    required String email,
+    required String password,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty || !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$').hasMatch(cleanEmail)) {
+      throw Exception("Veuillez saisir une adresse email professionnelle valide (le code entreprise ne sert pas à se connecter).");
     }
-    return [];
-  }
+    if (password.isEmpty) {
+      throw Exception("Veuillez saisir votre mot de passe.");
+    }
 
-  Future<ManagerSession> signInWithOrgCode(String rawCode, String managerName) async {
-    final cleanCode = rawCode.trim().toUpperCase();
-    if (cleanCode.isEmpty) {
-      throw Exception("Veuillez saisir le Code Entreprise (ex: ORG-...).");
-    }
-    final enc = Uri.encodeQueryComponent(cleanCode);
+    final encEmail = Uri.encodeQueryComponent(cleanEmail);
     final url = Uri.parse(
-      '$_supabaseUrl/rest/v1/pointage_organizations?select=id,name,org_code&org_code=ilike.$enc&limit=1',
+      '$_supabaseUrl/rest/v1/pointage_organizations?select=id,name,org_code,security_config&security_config->>manager_email=ilike.$encEmail&limit=1',
     );
-    final resp = await http.get(url, headers: _headers).timeout(const Duration(seconds: 10));
+    final resp = await http.get(url, headers: _headers).timeout(const Duration(seconds: 12));
     if (resp.statusCode != 200) {
-      throw Exception("Erreur serveur (${resp.statusCode}). Vérifiez votre connexion.");
+      throw Exception("Impossible de joindre le serveur d'authentification (${resp.statusCode}).");
     }
+
     final list = jsonDecode(resp.body) as List<dynamic>;
     if (list.isEmpty) {
-      throw Exception("Code Entreprise '$cleanCode' introuvable. Vérifiez avec votre administrateur.");
+      throw Exception("Aucun compte dirigeant trouvé pour cet email professionnel.");
     }
-    final org = list.first as Map<String, dynamic>;
+
+    final org = Map<String, dynamic>.from(list.first as Map);
+    final orgId = org['id']?.toString() ?? '';
+    final orgCode = org['org_code']?.toString() ?? '';
+    final orgName = org['name']?.toString() ?? 'Watillo Enterprise';
+    final rawSc = org['security_config'];
+    final sc = rawSc is Map ? Map<String, dynamic>.from(rawSc) : <String, dynamic>{};
+
+    bool authenticated = false;
+
+    // 1. Authentification Supabase Auth si l'email dispose d'un compte Auth
+    try {
+      final authResp = await http
+          .post(
+            Uri.parse('$_supabaseUrl/auth/v1/token?grant_type=password'),
+            headers: {
+              'Content-Type': 'application/json',
+              'apikey': _apiKey,
+            },
+            body: jsonEncode({
+              'email': (sc['manager_email']?.toString().trim().isNotEmpty ?? false)
+                  ? sc['manager_email'].toString().trim().toLowerCase()
+                  : cleanEmail,
+              'password': password,
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (authResp.statusCode == 200) {
+        authenticated = true;
+      }
+    } catch (_) {}
+
+    // 2. Empreinte SHA-256 compatible web (/register & /login : watillo-v1:<org_code>:<password>)
+    final storedHash = sc['manager_password_hash']?.toString() ?? '';
+    if (!authenticated && storedHash.isNotEmpty) {
+      final expected = sha256
+          .convert(utf8.encode('watillo-v1:${orgCode.trim().toLowerCase()}:$password'))
+          .toString();
+      if (expected == storedHash) {
+        authenticated = true;
+      }
+    }
+
+    // 3. Fallback historique uniquement si manager_password_hash absent
+    final legacyPassword = sc['manager_password']?.toString() ?? '';
+    if (!authenticated && storedHash.isEmpty && legacyPassword.isNotEmpty && legacyPassword == password) {
+      authenticated = true;
+    }
+
+    if (!authenticated) {
+      await recordAuditEvent(
+        orgId: orgId,
+        eventType: 'LOGIN_FAILED',
+        details: {'actor_email': cleanEmail, 'reason': 'Mot de passe incorrect (App Gérant)'},
+      );
+      throw Exception("Mot de passe incorrect pour cet email professionnel.");
+    }
+
+    final mgrName = (sc['manager_name']?.toString() ?? '').trim();
     final session = ManagerSession(
-      orgId: org['id'].toString(),
-      orgName: org['name']?.toString() ?? 'Watillo Enterprise',
-      orgCode: org['org_code']?.toString() ?? cleanCode,
-      managerName: managerName.trim().isNotEmpty ? managerName.trim() : 'Direction',
+      orgId: orgId,
+      orgName: orgName,
+      orgCode: orgCode,
+      managerName: mgrName.isNotEmpty ? mgrName : 'Direction',
     );
     await saveSession(session);
+    await recordAuditEvent(
+      orgId: orgId,
+      eventType: 'LOGIN_SUCCESS',
+      details: {'actor_email': cleanEmail, 'surface': 'manager_mobile'},
+    );
     return session;
   }
 
@@ -617,7 +682,7 @@ class ManagerApiService {
     if (employeeId == null) {
       await _assertEmployeeQuota(orgId: orgId, addingCount: 1);
     }
-    final token = 'PPRO-${100000 + (DateTime.now().microsecondsSinceEpoch % 900000)}';
+    final token = generateSecureEnrollmentToken();
     final body = <String, dynamic>{
       'org_id': orgId,
       'full_name': fullName.trim(),
@@ -655,7 +720,7 @@ class ManagerApiService {
       final rowSchedId = (row['schedule_id']?.toString() ?? '').trim();
       final effectiveSiteId = rowSiteId.isNotEmpty ? rowSiteId : (establishmentId ?? '').trim();
       final effectiveSchedId = rowSchedId.isNotEmpty ? rowSchedId : (scheduleId ?? '').trim();
-      final token = 'PPRO-${100000 + ((DateTime.now().microsecondsSinceEpoch + count * 97) % 900000)}';
+      final token = generateSecureEnrollmentToken();
       final resp = await http.post(
         Uri.parse('$_supabaseUrl/rest/v1/pointage_employees'),
         headers: _headers,

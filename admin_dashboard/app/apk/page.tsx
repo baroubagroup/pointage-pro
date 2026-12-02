@@ -134,7 +134,7 @@ function ApkDownloadContent() {
                       Pour Collaborateurs
                     </span>
                     <h3 className="text-lg font-black text-slate-900 mt-1">Watillo</h3>
-                    <p className="text-[11px] font-mono text-slate-500">v1.2.4 • Build 16 • ~58 Mo</p>
+                    <p className="text-[11px] font-mono text-slate-500">v1.2.5 • Build 17 • ~58 Mo</p>
                   </div>
                 </div>
               </div>
@@ -195,7 +195,7 @@ function ApkDownloadContent() {
                       Pour Dirigeants & RH
                     </span>
                     <h3 className="text-lg font-black text-white mt-1">Watillo Gérant</h3>
-                    <p className="text-[11px] font-mono text-slate-400">v1.2.2 • Build 5 • ~76 Mo</p>
+                    <p className="text-[11px] font-mono text-slate-400">v1.2.3 • Build 6 • ~76 Mo</p>
                   </div>
                 </div>
               </div>
@@ -261,7 +261,7 @@ function ApkDownloadContent() {
             <li>Choisissez et téléchargez <strong className="font-mono text-slate-800">watillo-employe.apk</strong> (salariés) ou <strong className="font-mono text-slate-800">watillo-gerant.apk</strong> (dirigeants).</li>
             <li>Ouvrez le fichier depuis la barre de notification ou le dossier <strong className="text-slate-800">Téléchargements</strong>.</li>
             <li>Si Android affiche <em>« Source inconnue »</em>, appuyez sur <strong className="text-slate-800">Paramètres</strong> et cochez <strong className="text-emerald-700">« Autoriser cette source »</strong>.</li>
-            <li>Appuyez sur <strong className="text-slate-800">Installer</strong> puis connectez-vous avec votre Code Entreprise ou QR d&apos;activation.</li>
+            <li>Appuyez sur <strong className="text-slate-800">Installer</strong> puis connectez-vous avec votre email professionnel (Gérant) ou QR / jeton d&apos;activation (Collaborateur).</li>
           </ol>
         </div>
       </main>

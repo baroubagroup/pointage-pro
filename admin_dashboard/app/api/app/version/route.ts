@@ -32,32 +32,33 @@ export async function GET(request: NextRequest) {
     app: {
       name: 'Watillo (Application Collaborateur Android)',
       package: 'com.barouba.pointage_mobile',
-      currentVersion: '1.2.4',
-      versionCode: 16,
-      minSupportedVersion: '1.2.4',
+      currentVersion: '1.2.5',
+      versionCode: 17,
+      minSupportedVersion: '1.2.5',
       isUpdateRequired: true,
-      releaseDate: '2026-11-30',
+      releaseDate: '2026-12-02',
       apkDownloadUrl: `${baseUrl}/api/app/download?app=employe`,
       apkDirectUrl: `${baseUrl}/apk/watillo-employe.apk`,
       changelog: [
-        'Notifications Push visibles et sonores même écran éteint / verrouillé (réveil d\'écran + canal public)',
-        'Signalement anti-fraude SHA-256 immédiat vers le Gérant dès détection Fake GPS (+ file hors-ligne)',
-        'Verrouillage visuel et technique strict 30 min avant l\'heure de début (ex: 06h30 pour 07h00)',
-        'Bouclier Anti-Fraude GPS natif 6 couches sans faux positif sur ROM constructeur'
+        'Support Multi-Entreprises complet avec sélecteur instantané et isolation par organisation',
+        'Jetons d\'activation cryptographiques WTL-XXXX-XXXX-XXXX haute sécurité (correspondance exacte)',
+        'Onglet Activité 100 % connecté aux données réelles + navigation de période fonctionnelle',
+        'Cartes de Ponctualité VIP texturées carbone/métal & icônes vectorielles SVG haute netteté'
       ]
     },
     managerApp: {
       name: 'Watillo Gérant (Application Dirigeant Android)',
       package: 'com.barouba.watillo_gerant',
-      currentVersion: '1.2.2',
-      versionCode: 5,
-      minSupportedVersion: '1.0.0',
-      releaseDate: '2026-11-30',
+      currentVersion: '1.2.3',
+      versionCode: 6,
+      minSupportedVersion: '1.2.3',
+      releaseDate: '2026-12-02',
       apkDownloadUrl: `${baseUrl}/api/app/download?app=gerant`,
       apkDirectUrl: `${baseUrl}/apk/watillo-gerant.apk`,
       changelog: [
-        'Notifications Push & Anti-Fraude visibles même écran éteint / verrouillé + exemption économie batterie',
-        'Actions directes Anti-Fraude en 1 tap (Avertir par Push & Dissocier l\'appareil suspect)',
+        'Connexion stricte et isolée par Email professionnel + Mot de passe (suppression de la liste publique)',
+        'Correction du bouton Approuver uniquement affiché pour les demandes d\'auto-enrôlement',
+        'Jetons cryptographiques WTL-XXXX-XXXX-XXXX & icônes vectorielles SVG',
         'Agrégation directe Supabase 200 dernières alertes Anti-Fraude + vérification auto de mise à jour',
         'Extraction native de liens Google Maps & Import Excel (.xlsx/.csv) universel'
       ]

@@ -44,8 +44,8 @@ class UpdateService {
   factory UpdateService() => _instance;
   UpdateService._internal();
 
-  static const String currentAppVersion = "1.2.4";
-  static const int currentVersionCode = 16;
+  static const String currentAppVersion = "1.2.5";
+  static const int currentVersionCode = 17;
 
   // URL du serveur Next.js + Bootstrap GitHub universel (joignable même hors Wi-Fi local)
   static const String defaultUpdateServerUrl = "http://192.168.11.106:3000/api/app/version";

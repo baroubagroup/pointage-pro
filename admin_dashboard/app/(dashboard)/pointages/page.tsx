@@ -29,7 +29,6 @@ import {
   Search,
   Calendar,
   Layers,
-  Sparkles,
   ArrowRight
 } from 'lucide-react';
 
@@ -136,7 +135,7 @@ export default function PointagesPage() {
             name: d.pointage_employees?.full_name || 'Collaborateur',
             matricule: d.pointage_employees?.employee_matricule || undefined,
             role: d.pointage_employees?.role === 'EMPLOYEE' ? 'Collaborateur' : (d.pointage_employees?.role || 'Employé'),
-            site_name: d.pointage_establishments?.name || 'Siège Principal Ouagadougou',
+            site_name: d.pointage_establishments?.name || 'Site Principal',
             punch_type: punchType,
             time: timeStr,
             full_date: fullDateStr,

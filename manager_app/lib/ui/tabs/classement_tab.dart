@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../services/manager_api_service.dart';
+import '../watillo_svg_icons.dart';
 
 class ClassementTab extends StatefulWidget {
   final ManagerSession session;
@@ -155,13 +156,13 @@ class _ClassementTabState extends State<ClassementTab> {
                 ],
               ),
               const SizedBox(height: 12),
-              _baremeTile('🎯', 'Score sur 100 🏆 (malus sans plafond)', '• 85 pts Ponctualité sur les créneaux activés + 15 pts Présence.\n• Les retards, absences non excusées ou oublis de pointage peuvent faire chuter le score sous 0.'),
+              _baremeTile('target', const Color(0xFF1D4ED8), 'Score sur 100 trophées (malus sans plafond)', '• 85 pts Ponctualité sur les créneaux activés + 15 pts Présence.\n• Les retards, absences non excusées ou oublis de pointage peuvent faire chuter le score sous 0.'),
               const SizedBox(height: 8),
-              _baremeTile('⏱️', '3 zones le matin', '• Avant / à l\'heure exacte = 100 % des points + départage ex-æquo par avance moyenne.\n• Dans la tolérance = 80 % des points (aucun retard RH).\n• Après tolérance = 0 pt + malus par minute de retard.'),
+              _baremeTile('timer', const Color(0xFF059669), '3 zones le matin', '• Avant / à l\'heure exacte = 100 % des points + départage ex-æquo par avance moyenne.\n• Dans la tolérance = 80 % des points (aucun retard RH).\n• Après tolérance = 0 pt + malus par minute de retard.'),
               const SizedBox(height: 8),
-              _baremeTile('⚙️', 'Critères dynamiques', 'Mode actif : ${_activeCriteriaSummary()}.\nActivez ou coupez Pauses et Départ soir à tout moment ci-dessus.'),
+              _baremeTile('sliders', const Color(0xFF0284C7), 'Critères dynamiques', 'Mode actif : ${_activeCriteriaSummary()}.\nActivez ou coupez Pauses et Départ soir à tout moment ci-dessus.'),
               const SizedBox(height: 8),
-              _baremeTile('🏖️', 'Congés & Intégrité RH', '• Les congés/permissions validés sont retirés des jours attendus.\n• Les justificatifs de retard gardent la traçabilité des minutes réelles.'),
+              _baremeTile('palm', const Color(0xFFD97706), 'Congés & Intégrité RH', '• Les congés/permissions validés sont retirés des jours attendus.\n• Les justificatifs de retard gardent la traçabilité des minutes réelles.'),
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
@@ -183,7 +184,7 @@ class _ClassementTabState extends State<ClassementTab> {
     );
   }
 
-  Widget _baremeTile(String emoji, String title, String body) {
+  Widget _baremeTile(String iconName, Color iconColor, String title, String body) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(11),
@@ -195,7 +196,15 @@ class _ClassementTabState extends State<ClassementTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('$emoji  $title', style: const TextStyle(fontSize: 12.2, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+          Row(
+            children: [
+              WatilloSvg(iconName, size: 15, color: iconColor),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(title, style: const TextStyle(fontSize: 12.2, fontWeight: FontWeight.w900, color: Color(0xFF0F172A))),
+              ),
+            ],
+          ),
           const SizedBox(height: 4),
           Text(body, style: const TextStyle(fontSize: 11.2, height: 1.4, color: Color(0xFF334155))),
         ],
@@ -220,16 +229,16 @@ class _ClassementTabState extends State<ClassementTab> {
     }
   }
 
-  (String, Color, Color) _gradeStyle(String grade) {
+  (String, Color, Color, String) _gradeStyle(String grade) {
     switch (grade) {
       case 'Irréprochable':
-        return ('👑 Irréprochable', const Color(0xFFB45309), const Color(0xFFFEF3C7));
+        return ('Irréprochable', const Color(0xFFB45309), const Color(0xFFFEF3C7), 'crown');
       case 'Exemplaire':
-        return ('⚡ Exemplaire', const Color(0xFF0369A1), const Color(0xFFE0F2FE));
+        return ('Exemplaire', const Color(0xFF0369A1), const Color(0xFFE0F2FE), 'zap');
       case 'Régulier':
-        return ('✅ Régulier', const Color(0xFF047857), const Color(0xFFD1FAE5));
+        return ('Régulier', const Color(0xFF047857), const Color(0xFFD1FAE5), 'check');
       default:
-        return ('🚨 Hors cadence', const Color(0xFFBE123C), const Color(0xFFFFE4E6));
+        return ('Hors cadence', const Color(0xFFBE123C), const Color(0xFFFFE4E6), 'alert');
     }
   }
 
@@ -367,9 +376,17 @@ class _ClassementTabState extends State<ClassementTab> {
                   child: SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
-                    title: Text(
-                      _enabled ? '🔓 Classement ouvert aux employés' : '🔒 Verrouillé côté employés (gros cadenas)',
-                      style: const TextStyle(color: Colors.white, fontSize: 12.2, fontWeight: FontWeight.w800),
+                    title: Row(
+                      children: [
+                        WatilloSvg(_enabled ? 'unlock' : 'lock', size: 15, color: _enabled ? const Color(0xFF34D399) : const Color(0xFFFB7185)),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            _enabled ? 'Classement ouvert aux employés' : 'Verrouillé côté employés',
+                            style: const TextStyle(color: Colors.white, fontSize: 12.2, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ],
                     ),
                     value: _enabled,
                     activeThumbColor: const Color(0xFF34D399),
@@ -406,7 +423,18 @@ class _ClassementTabState extends State<ClassementTab> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  title: const Text('☕ Inclure les Pauses (départ / retour à l\'heure)', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                  title: const Row(
+                    children: [
+                      WatilloSvg('coffee', size: 15, color: Color(0xFF38BDF8)),
+                      SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          'Inclure les Pauses (départ / retour à l\'heure)',
+                          style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
                   subtitle: Text(
                     'Appliqué aux plannings fractionnés avec pause déjeuner',
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 10.5),
@@ -418,7 +446,18 @@ class _ClassementTabState extends State<ClassementTab> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  title: const Text('🏁 Inclure l\'Heure de départ (fin de journée)', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                  title: const Row(
+                    children: [
+                      WatilloSvg('flag', size: 15, color: Color(0xFF38BDF8)),
+                      SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          'Inclure l\'Heure de départ (fin de journée)',
+                          style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
                   subtitle: Text(
                     'Pénalise les départs anticipés et les oublis de pointage le soir',
                     style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 10.5),
@@ -440,7 +479,7 @@ class _ClassementTabState extends State<ClassementTab> {
                 _periodChip('week', 'Cette semaine'),
                 _periodChip('month', 'Ce mois'),
                 _periodChip('year', 'Année'),
-                _periodChip('custom', '📅 Période'),
+                _periodChip('custom', 'Période', iconName: 'calendar'),
               ],
             ),
           ),
@@ -466,10 +505,10 @@ class _ClassementTabState extends State<ClassementTab> {
             child: Row(
               children: [
                 _gradeFilterChip('ALL', 'Tous (${countByGrade['ALL']})', const Color(0xFF0F172A)),
-                _gradeFilterChip('Irréprochable', '👑 Irréprochable (${countByGrade['Irréprochable']})', const Color(0xFFB45309)),
-                _gradeFilterChip('Exemplaire', '⚡ Exemplaire (${countByGrade['Exemplaire']})', const Color(0xFF0369A1)),
-                _gradeFilterChip('Régulier', '✅ Régulier (${countByGrade['Régulier']})', const Color(0xFF047857)),
-                _gradeFilterChip('Hors cadence', '🚨 Hors cadence (${countByGrade['Hors cadence']})', const Color(0xFFBE123C)),
+                _gradeFilterChip('Irréprochable', 'Irréprochable (${countByGrade['Irréprochable']})', const Color(0xFFB45309), iconName: 'crown'),
+                _gradeFilterChip('Exemplaire', 'Exemplaire (${countByGrade['Exemplaire']})', const Color(0xFF0369A1), iconName: 'zap'),
+                _gradeFilterChip('Régulier', 'Régulier (${countByGrade['Régulier']})', const Color(0xFF047857), iconName: 'check'),
+                _gradeFilterChip('Hors cadence', 'Hors cadence (${countByGrade['Hors cadence']})', const Color(0xFFBE123C), iconName: 'alert'),
               ],
             ),
           ),
@@ -513,12 +552,21 @@ class _ClassementTabState extends State<ClassementTab> {
     );
   }
 
-  Widget _periodChip(String key, String label) {
+  Widget _periodChip(String key, String label, {String? iconName}) {
     final active = _period == key;
     return Padding(
       padding: const EdgeInsets.only(right: 6),
       child: ChoiceChip(
-        label: Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (iconName != null) ...[
+              WatilloSvg(iconName, size: 13, color: active ? Colors.white : const Color(0xFF334155)),
+              const SizedBox(width: 5),
+            ],
+            Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+          ],
+        ),
         selected: active,
         selectedColor: const Color(0xFF1D4ED8),
         backgroundColor: Colors.white,
@@ -544,7 +592,14 @@ class _ClassementTabState extends State<ClassementTab> {
     return Padding(
       padding: const EdgeInsets.only(right: 6),
       child: ChoiceChip(
-        label: Text('🏢 $label', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            WatilloSvg('building', size: 13, color: active ? Colors.white : const Color(0xFF334155)),
+            const SizedBox(width: 5),
+            Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+          ],
+        ),
         selected: active,
         selectedColor: const Color(0xFF0F172A),
         backgroundColor: Colors.white,
@@ -561,12 +616,21 @@ class _ClassementTabState extends State<ClassementTab> {
     );
   }
 
-  Widget _gradeFilterChip(String key, String label, Color activeColor) {
+  Widget _gradeFilterChip(String key, String label, Color activeColor, {String? iconName}) {
     final active = _gradeFilter == key;
     return Padding(
       padding: const EdgeInsets.only(right: 6),
       child: FilterChip(
-        label: Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (iconName != null) ...[
+              WatilloSvg(iconName, size: 13, color: active ? Colors.white : activeColor),
+              const SizedBox(width: 5),
+            ],
+            Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+          ],
+        ),
         selected: active,
         selectedColor: activeColor,
         backgroundColor: Colors.white,
@@ -680,19 +744,33 @@ class _ClassementTabState extends State<ClassementTab> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text(
-                '$trophies/100 🏆',
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 12.5,
-                  color: trophies < 0 ? const Color(0xFFDC2626) : const Color(0xFF0F172A),
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$trophies/100',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 12.5,
+                      color: trophies < 0 ? const Color(0xFFDC2626) : const Color(0xFF0F172A),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  const WatilloSvg('trophy', size: 13, color: Color(0xFFD97706)),
+                ],
               ),
               const SizedBox(height: 4),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                 decoration: BoxDecoration(color: gs.$3, borderRadius: BorderRadius.circular(7)),
-                child: Text(gs.$1, style: TextStyle(color: gs.$2, fontSize: 9.8, fontWeight: FontWeight.w900)),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    WatilloSvg(gs.$4, size: 11, color: gs.$2),
+                    const SizedBox(width: 4),
+                    Text(gs.$1, style: TextStyle(color: gs.$2, fontSize: 9.8, fontWeight: FontWeight.w900)),
+                  ],
+                ),
               ),
             ],
           ),

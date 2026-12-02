@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { RealQrCode } from '@/components/real-qr-code';
 import { checkEmployeeQuota } from '@/lib/plans';
+import { generateSecureEnrollmentToken } from '@/lib/auth-crypto';
 import { WatilloLogo } from '@/components/watillo-logo';
 import { downloadQrCodePng, downloadA4EnrollmentPosterPdf } from '@/lib/qr-poster-export';
 import * as XLSX from 'xlsx';
@@ -31,7 +32,6 @@ import {
   Radio,
   FileSpreadsheet,
   Building2,
-  Sparkles,
   MessageCircle,
   Maximize2,
   Copy,
@@ -394,8 +394,8 @@ export default function MaquetteGerantPage() {
 
   // Données de l'organisation
   const [orgId, setOrgId] = useState<string | null>(null);
-  const [orgName, setOrgName] = useState('NAFA BUSINESS');
-  const [orgCode, setOrgCode] = useState('ORG-NB-2026-3653TB');
+  const [orgName, setOrgName] = useState('Mon Entreprise');
+  const [orgCode, setOrgCode] = useState('ORG-WATILLO');
   const [orgLogo, setOrgLogo] = useState<string | null>(null);
   const [orgSectorProfile, setOrgSectorProfile] = useState<string>('ENTREPRISE');
   const [orgSupportContact, setOrgSupportContact] = useState<string>('');
@@ -2176,7 +2176,7 @@ export default function MaquetteGerantPage() {
     const ws = XLSX.utils.json_to_sheet(templateData);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Effectif_A_Importer');
-    XLSX.writeFile(wb, 'modele_import_pointagepro.xlsx');
+    XLSX.writeFile(wb, 'modele_import_watillo.xlsx');
     triggerToast('✓ Modèle Excel (.xlsx) téléchargé !');
   };
 
@@ -2188,7 +2188,7 @@ export default function MaquetteGerantPage() {
       'MAT-2026-002,SAWADOGO,Fatou,+226 76 98 76 54,Commercial,22/11/1995,Collaborateur\n';
     const link = document.createElement('a');
     link.setAttribute('href', encodeURI(csvContent));
-    link.setAttribute('download', 'modele_import_pointagepro.csv');
+    link.setAttribute('download', 'modele_import_watillo.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -2302,7 +2302,7 @@ export default function MaquetteGerantPage() {
       for (let i = 0; i < massValidRows.length; i += batchSize) {
         const batch = massValidRows.slice(i, i + batchSize);
         const records = batch.map((r) => {
-          const token = `PPRO-${Math.floor(100000 + Math.random() * 900000)}`;
+          const token = generateSecureEnrollmentToken();
           createdSummary.push({
             Matricule: r.matricule,
             Nom_Complet: r.fullName,
@@ -2317,7 +2317,7 @@ export default function MaquetteGerantPage() {
             schedule_id: schedId,
             full_name: r.fullName,
             employee_matricule: r.matricule,
-            email: `${r.matricule.toLowerCase().replace(/[^a-z0-9]/g, '')}@pointagepro.bf`,
+            email: `${r.matricule.toLowerCase().replace(/[^a-z0-9]/g, '')}@watillo.app`,
             phone: r.telephone || null,
             role: r.role,
             department: r.classe,
@@ -2680,7 +2680,7 @@ export default function MaquetteGerantPage() {
     const cleanPhone = rawPhone.replace(/[^0-9]/g, '');
     const siteName = emp.pointage_establishments?.name || activeEstablishment?.name || 'Siège Principal';
     const message = encodeURIComponent(
-      `Bonjour ${emp.full_name},\n\nVotre accès mobile à PointagePro (${orgName}) est configuré pour le site "${siteName}".\n\n` +
+      `Bonjour ${emp.full_name},\n\nVotre accès mobile à Watillo Enterprise (${orgName}) est configuré pour le site "${siteName}".\n\n` +
       `🔑 Code Entreprise : *${orgCode}*\n` +
       `🆔 Votre Matricule : *${emp.employee_matricule || 'N/A'}*\n\n` +
       `Téléchargez l'application officielle et commencez à pointer :\n` +
@@ -2762,7 +2762,7 @@ export default function MaquetteGerantPage() {
       const dlUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = dlUrl;
-      a.download = `Backup_PointagePro_${orgCode}_${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `Backup_Watillo_${orgCode}_${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -2856,10 +2856,10 @@ export default function MaquetteGerantPage() {
   const attendanceRate = totalEmployees > 0 ? Math.min(100, Math.round((presentCount / totalEmployees) * 100)) : 100;
 
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-900 flex flex-col font-sans select-none">
+    <div className="-m-4 sm:-m-7 min-h-screen bg-[#0B1224] text-slate-900 flex flex-col font-sans select-none">
 
       {/* 1. BARRE DE COMMANDE SUPÉRIEURE */}
-      <header className={`border-b border-slate-800 bg-slate-950/90 text-white px-4 py-2.5 sticky top-0 z-50 ${isMobileScreen ? 'hidden' : 'block'}`}>
+      <header className={`border-b border-slate-800 bg-[#0B1224]/95 text-white px-4 py-2.5 sticky top-0 z-50 ${isMobileScreen ? 'hidden' : 'block'}`}>
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center space-x-3">
             <div className="w-9 h-9 rounded-2xl bg-[#0F172A] border border-amber-400/40 flex items-center justify-center text-white shadow-md shadow-amber-500/15 font-black">
@@ -2868,17 +2868,14 @@ export default function MaquetteGerantPage() {
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="font-extrabold text-sm text-white tracking-tight">
-                  Watillo Gérant • Application Mobile Dirigeant
+                  Watillo Gérant • Console Mobile
                 </h1>
                 <span className="text-[10px] uppercase font-black px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                  Parité Web 100%
-                </span>
-                <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                  Design Premium Lumineux
+                  Synchronisé Cloud
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">
-                Toutes les fonctions du portail web pilotables à 100% sur smartphone • {orgName}
+                Pilotage nomade de votre organisation • {orgName}
               </p>
             </div>
           </div>
@@ -2888,9 +2885,9 @@ export default function MaquetteGerantPage() {
               type="button"
               onClick={handleSimulateNewPunch}
               className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-bold rounded-xl transition shadow-sm flex items-center gap-1.5 cursor-pointer"
-              title="Génère un vrai pointage physique dans Supabase"
+              title="Tester un pointage physique sur Supabase"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <Activity className="w-3.5 h-3.5" />
               <span>Simuler Arrivée</span>
             </button>
 
@@ -4347,7 +4344,7 @@ export default function MaquetteGerantPage() {
                       required
                       value={orgName}
                       onChange={(e) => setOrgName(e.target.value)}
-                      placeholder="Ex: NAFA BUSINESS SARL"
+                      placeholder="Ex: Barouba Group, SLBTP..."
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-none focus:border-blue-600"
                     />
                   </div>
@@ -6813,7 +6810,7 @@ export default function MaquetteGerantPage() {
                         const ws = XLSX.utils.json_to_sheet(massGeneratedList);
                         const wb = XLSX.utils.book_new();
                         XLSX.utils.book_append_sheet(wb, ws, 'Tokens_Activation');
-                        XLSX.writeFile(wb, `Acces_PointagePro_${orgCode}.xlsx`);
+                        XLSX.writeFile(wb, `Acces_Watillo_${orgCode}.xlsx`);
                         triggerToast('✓ Fichier des accès téléchargé !');
                       }}
                       className="w-full py-2.5 bg-[#1D4ED8] hover:bg-blue-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"

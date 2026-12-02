@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../models/employee_session.dart';
 import '../models/punch_model.dart';
 import '../services/offline_sync_service.dart';
+import 'watillo_svg_icons.dart';
 
 class StatsTab extends StatefulWidget {
   final EmployeeSession session;
@@ -17,10 +18,15 @@ class StatsTab extends StatefulWidget {
 class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin {
   final OfflineSyncService _syncService = OfflineSyncService();
   bool _isLoading = true;
-  Map<String, dynamic> _stats = {};
-  List<PunchModel> _recentPunches = [];
+  bool _isSyncing = false;
+
+  String _periodKey = 'day'; // 'day' | 'week' | 'month' | 'year'
+  DateTime _anchorDate = DateTime.now();
+  String _punchFilter = 'ALL'; // 'ALL' | 'CHECK_IN' | 'BREAK' | 'CHECK_OUT'
+
+  Map<String, dynamic> _summary = const {};
+  List<PunchModel> _periodLogs = [];
   List<Map<String, dynamic>> _justifications = [];
-  int _selectedPeriodIndex = 0; // 0: Jour, 1: Semaine, 2: Mois, 3: Année
 
   late AnimationController _animController;
   late Animation<double> _gaugeAnimation;
@@ -30,7 +36,7 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
     super.initState();
     _animController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1200),
+      duration: const Duration(milliseconds: 900),
     );
     _gaugeAnimation = CurvedAnimation(
       parent: _animController,
@@ -45,229 +51,395 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
     super.dispose();
   }
 
-  Future<void> _loadStats() async {
-    setState(() => _isLoading = true);
+  Future<void> _loadStats({bool forceSync = false}) async {
+    setState(() {
+      _isLoading = true;
+      if (forceSync) _isSyncing = true;
+    });
     try {
-      final stats = await _syncService.getEmployeeStats(widget.session.id, session: widget.session);
-      final punches = await _syncService.getRecentPunches(widget.session.id);
-      final justifs = await _syncService.getEmployeeJustifications(widget.session.id);
+      if (forceSync) {
+        await _syncService.syncPendingPunches().catchError((_) {});
+      }
+      final results = await Future.wait([
+        _syncService.getPeriodActivitySummary(
+          widget.session,
+          period: _periodKey,
+          anchorDate: _anchorDate,
+        ),
+        _syncService.getEmployeeJustifications(widget.session.id),
+      ]);
+      final summary = results[0] as Map<String, dynamic>;
+      final justifs = results[1] as List<Map<String, dynamic>>;
+      final logs = (summary['logs'] is List)
+          ? List<PunchModel>.from(summary['logs'] as List)
+          : <PunchModel>[];
       if (mounted) {
         setState(() {
-          _stats = stats;
-          _recentPunches = punches;
+          _summary = summary;
+          _periodLogs = logs;
           _justifications = justifs;
           _isLoading = false;
+          _isSyncing = false;
         });
         _animController.forward(from: 0.0);
       }
-    } catch (e) {
-      if (mounted) setState(() => _isLoading = false);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _isSyncing = false;
+        });
+      }
+    }
+  }
+
+  void _stepAnchor(int delta) {
+    final now = DateTime.now();
+    late DateTime next;
+    switch (_periodKey) {
+      case 'day':
+        next = _anchorDate.add(Duration(days: delta));
+        break;
+      case 'week':
+        next = _anchorDate.add(Duration(days: 7 * delta));
+        break;
+      case 'month':
+        next = DateTime(_anchorDate.year, _anchorDate.month + delta, 1);
+        break;
+      case 'year':
+      default:
+        next = DateTime(_anchorDate.year + delta, 1, 1);
+        break;
+    }
+    final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59);
+    if (next.isAfter(todayEnd)) {
+      next = now;
+    }
+    setState(() => _anchorDate = next);
+    _loadStats();
+  }
+
+  bool _canStepForward() {
+    final now = DateTime.now();
+    switch (_periodKey) {
+      case 'day':
+        return _anchorDate.year != now.year || _anchorDate.month != now.month || _anchorDate.day != now.day;
+      case 'week':
+        final curMon = now.subtract(Duration(days: now.weekday - 1));
+        final ancMon = _anchorDate.subtract(Duration(days: _anchorDate.weekday - 1));
+        return ancMon.isBefore(DateTime(curMon.year, curMon.month, curMon.day));
+      case 'month':
+        return _anchorDate.year < now.year || (_anchorDate.year == now.year && _anchorDate.month < now.month);
+      case 'year':
+      default:
+        return _anchorDate.year < now.year;
+    }
+  }
+
+  String _formatPeriodHeader() {
+    switch (_periodKey) {
+      case 'day':
+        final now = DateTime.now();
+        final isToday = _anchorDate.year == now.year && _anchorDate.month == now.month && _anchorDate.day == now.day;
+        final formatted = DateFormat('EEE d MMM yyyy', 'fr_FR').format(_anchorDate);
+        return isToday ? "Aujourd'hui • $formatted" : formatted;
+      case 'week':
+        final mon = _anchorDate.subtract(Duration(days: _anchorDate.weekday - 1));
+        final sun = mon.add(const Duration(days: 6));
+        return "${DateFormat('d MMM', 'fr_FR').format(mon)} → ${DateFormat('d MMM yyyy', 'fr_FR').format(sun)}";
+      case 'month':
+        final raw = DateFormat('MMMM yyyy', 'fr_FR').format(_anchorDate);
+        return raw[0].toUpperCase() + raw.substring(1);
+      case 'year':
+      default:
+        return "Année ${_anchorDate.year}";
+    }
+  }
+
+  List<PunchModel> get _filteredLogs {
+    switch (_punchFilter) {
+      case 'CHECK_IN':
+        return _periodLogs.where((p) => p.type == PunchType.checkIn).toList();
+      case 'BREAK':
+        return _periodLogs.where((p) => p.type == PunchType.breakStart || p.type == PunchType.breakEnd).toList();
+      case 'CHECK_OUT':
+        return _periodLogs.where((p) => p.type == PunchType.checkOut).toList();
+      case 'ALL':
+      default:
+        return _periodLogs;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    // Calcul des métriques pour la vue
-    final double punctualityRate = (_stats['punctualityRate'] is num)
-        ? (_stats['punctualityRate'] as num).toDouble()
-        : 98.0;
-    final int lateMinutes = (_stats['lateMinutes'] is num)
-        ? (_stats['lateMinutes'] as num).toInt()
-        : 0;
-    final String workedHoursMonth = _stats['workedHoursMonth']?.toString() ?? "0.0h";
-    final String workedHoursWeek = _stats['workedHoursWeek']?.toString() ?? "0.0h";
+    final int workedMinutes = (_summary['workedMinutes'] as num?)?.toInt() ?? 0;
+    final int expectedMinutes = (_summary['expectedMinutes'] as num?)?.toInt() ?? 0;
+    final String workedFormatted = _summary['workedFormatted']?.toString() ?? '0h 00m';
+    final String expectedFormatted = expectedMinutes > 0
+        ? (_summary['expectedFormatted']?.toString() ?? '0h 00m')
+        : 'Repos / libre';
+    final int totalPunches = (_summary['totalPunches'] as num?)?.toInt() ?? 0;
+    final int lateMinutes = (_summary['lateMinutes'] as num?)?.toInt() ?? 0;
+    final int lateCount = (_summary['lateCount'] as num?)?.toInt() ?? 0;
+    final int checkInDays = (_summary['checkInDays'] as num?)?.toInt() ?? 0;
+    final int expectedWorkDays = (_summary['expectedWorkDays'] as num?)?.toInt() ?? 0;
+    final bool hasPunctualityData = _summary['hasPunctualityData'] == true;
+    final double? punctualityRate = (_summary['punctualityRate'] as num?)?.toDouble();
+    final int pendingSyncCount = (_summary['pendingSyncCount'] as num?)?.toInt() ?? 0;
 
-    // Premier pointage d'aujourd'hui
-    final now = DateTime.now();
-    final todayPunches = _recentPunches.where((p) {
-      final d = p.recordedAtUtc.toLocal();
-      return d.year == now.year && d.month == now.month && d.day == now.day;
-    }).toList();
+    final double gaugeRatio = expectedMinutes > 0
+        ? (workedMinutes / expectedMinutes).clamp(0.0, 1.0)
+        : (workedMinutes > 0 ? 1.0 : 0.0);
 
-    String firstCheckIn = "--:--";
-    String checkOutTime = "--:--";
-    if (todayPunches.isNotEmpty) {
-      final checkIns = todayPunches.where((p) => p.type == PunchType.checkIn).toList();
-      if (checkIns.isNotEmpty) {
-        firstCheckIn = DateFormat('HH:mm').format(checkIns.last.recordedAtUtc.toLocal());
-      }
-      final checkOuts = todayPunches.where((p) => p.type == PunchType.checkOut).toList();
-      if (checkOuts.isNotEmpty) {
-        checkOutTime = DateFormat('HH:mm').format(checkOuts.first.recordedAtUtc.toLocal());
-      }
-    }
+    final dayCheckIns = _periodLogs.where((p) => p.type == PunchType.checkIn).toList();
+    final dayCheckOuts = _periodLogs.where((p) => p.type == PunchType.checkOut).toList();
+    final String firstIn = _periodKey == 'day' && dayCheckIns.isNotEmpty
+        ? DateFormat('HH:mm').format(dayCheckIns.last.recordedAtUtc.toLocal())
+        : '--:--';
+    final String lastOut = _periodKey == 'day' && dayCheckOuts.isNotEmpty
+        ? DateFormat('HH:mm').format(dayCheckOuts.first.recordedAtUtc.toLocal())
+        : '--:--';
+
+    final visibleLogs = _filteredLogs;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF1D4ED8), // Royal Cobalt Blue
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: Colors.white))
-          : RefreshIndicator(
-              onRefresh: _loadStats,
-              color: const Color(0xFF1D4ED8),
-              child: CustomScrollView(
-                physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-                slivers: [
-                  // 1. En-tête Royal Blue courbé avec Sélecteur de Période & Date
-                  SliverToBoxAdapter(
-                    child: Container(
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [Color(0xFF1E40AF), Color(0xFF1D4ED8), Color(0xFF2563EB)],
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
+      backgroundColor: const Color(0xFFF4F7FD),
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            // En-tête Royal Blue Cobalt
+            Container(
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [Color(0xFF1D4ED8), Color(0xFF2563EB)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.only(
+                  bottomLeft: Radius.circular(30),
+                  bottomRight: Radius.circular(30),
+                ),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                        ),
+                        child: const Center(
+                          child: WatilloSvg('activity', color: Colors.white, size: 20),
                         ),
                       ),
-                      child: SafeArea(
-                        bottom: false,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              // Barre d'action supérieure
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Container(
-                                    width: 40,
-                                    height: 40,
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.15),
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                    child: const Center(
-                                      child: Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 16),
-                                    ),
-                                  ),
-                                  Row(
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.all(6),
-                                        decoration: BoxDecoration(
-                                          color: Colors.white.withValues(alpha: 0.2),
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: const Icon(Icons.verified_rounded, color: Colors.white, size: 16),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      const Text(
-                                        "Assiduité & Pointages",
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 17,
-                                          letterSpacing: -0.3,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  GestureDetector(
-                                    onTap: _loadStats,
-                                    child: Container(
-                                      width: 40,
-                                      height: 40,
-                                      decoration: BoxDecoration(
-                                        color: Colors.white.withValues(alpha: 0.15),
-                                        borderRadius: BorderRadius.circular(14),
-                                      ),
-                                      child: const Center(
-                                        child: Icon(Icons.refresh_rounded, color: Colors.white, size: 20),
-                                      ),
-                                    ),
-                                  ),
-                                ],
+                      Expanded(
+                        child: Column(
+                          children: [
+                            const Text(
+                              "Activité & Présence",
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 17.5,
+                                letterSpacing: -0.3,
                               ),
-
-                              const SizedBox(height: 20),
-
-                              // Onglets Segmentés : Jour | Semaine | Mois | Année
-                              Container(
-                                padding: const EdgeInsets.all(4),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.18),
-                                  borderRadius: BorderRadius.circular(16),
-                                ),
-                                child: Row(
-                                  children: [
-                                    _buildPeriodTab(0, "Jour"),
-                                    _buildPeriodTab(1, "Semaine"),
-                                    _buildPeriodTab(2, "Mois"),
-                                    _buildPeriodTab(3, "Année"),
-                                  ],
-                                ),
+                            ),
+                            Text(
+                              widget.session.orgName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.8),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
                               ),
-
-                              const SizedBox(height: 18),
-
-                              // Navigateur de Date : ❮ Aujourd'hui, 17 Nov ❯
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(Icons.chevron_left_rounded, color: Colors.white.withValues(alpha: 0.7), size: 22),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    _getPeriodLabel(_selectedPeriodIndex),
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Icon(Icons.chevron_right_rounded, color: Colors.white.withValues(alpha: 0.7), size: 22),
-                                ],
-                              ),
-                            ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      InkWell(
+                        onTap: _isSyncing ? null : () => _loadStats(forceSync: true),
+                        borderRadius: BorderRadius.circular(13),
+                        child: Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(13),
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                          ),
+                          child: Center(
+                            child: _isSyncing
+                                ? const SizedBox(
+                                    width: 17,
+                                    height: 17,
+                                    child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                  )
+                                : const WatilloSvg('refresh', color: Colors.white, size: 18),
                           ),
                         ),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+
+                  // Onglets Jour / Semaine / Mois / Année
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(
+                      children: [
+                        _buildPeriodTab('day', 'Jour'),
+                        _buildPeriodTab('week', 'Semaine'),
+                        _buildPeriodTab('month', 'Mois'),
+                        _buildPeriodTab('year', 'Année'),
+                      ],
                     ),
                   ),
+                  const SizedBox(height: 10),
 
-                  // 2. Feuille Blanche Courbée Montante (Style Figma / Claymorphic Bento)
-                  SliverToBoxAdapter(
-                    child: Container(
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFF4F7FD), // Soft Bento airy background
-                        borderRadius: BorderRadius.vertical(top: Radius.circular(36)),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 28, 20, 120), // Bottom padding for Floating Pill Nav
+                  // Navigateur date fonctionnel < [Date] >
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        IconButton(
+                          onPressed: () => _stepAnchor(-1),
+                          constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                          padding: EdgeInsets.zero,
+                          icon: const WatilloSvg('chevron_left', size: 18, color: Colors.white),
+                          tooltip: 'Période précédente',
+                        ),
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () {
+                              setState(() => _anchorDate = DateTime.now());
+                              _loadStats();
+                            },
+                            child: Center(
+                              child: Text(
+                                _formatPeriodHeader(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: _canStepForward() ? () => _stepAnchor(1) : null,
+                          constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                          padding: EdgeInsets.zero,
+                          icon: WatilloSvg(
+                            'chevron_right',
+                            size: 18,
+                            color: _canStepForward() ? Colors.white : Colors.white.withValues(alpha: 0.3),
+                          ),
+                          tooltip: 'Période suivante',
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            Expanded(
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator(color: Color(0xFF2563EB)))
+                  : RefreshIndicator(
+                      onRefresh: () => _loadStats(forceSync: true),
+                      color: const Color(0xFF2563EB),
+                      child: SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                        padding: const EdgeInsets.fromLTRB(18, 16, 18, 120),
                         child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            // Grand Cercle de Progression Circulaire Claymorphic
+                            // Carte jauge circulaire 100% réelle (0 valeur fictive)
                             Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 20),
+                              padding: const EdgeInsets.all(20),
                               decoration: BoxDecoration(
                                 color: Colors.white,
-                                borderRadius: BorderRadius.circular(28),
+                                borderRadius: BorderRadius.circular(24),
                                 boxShadow: [
                                   BoxShadow(
                                     color: const Color(0xFF1E3A8A).withValues(alpha: 0.06),
-                                    blurRadius: 20,
-                                    offset: const Offset(0, 8),
+                                    blurRadius: 18,
+                                    offset: const Offset(0, 5),
                                   ),
                                 ],
                               ),
                               child: Column(
                                 children: [
-                                  // Anneau Circulaire Animé
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        _periodKey == 'day'
+                                            ? "Temps de travail du jour"
+                                            : _periodKey == 'week'
+                                                ? "Cumul hebdomadaire"
+                                                : _periodKey == 'month'
+                                                    ? "Cumul mensuel"
+                                                    : "Cumul annuel",
+                                        style: const TextStyle(
+                                          color: Color(0xFF0F172A),
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 14.5,
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+                                        decoration: BoxDecoration(
+                                          color: workedMinutes > 0
+                                              ? const Color(0xFF10B981).withValues(alpha: 0.12)
+                                              : const Color(0xFFF1F5F9),
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                        child: Text(
+                                          workedMinutes > 0 ? "Données Certifiées" : "En attente pointage",
+                                          style: TextStyle(
+                                            color: workedMinutes > 0 ? const Color(0xFF047857) : const Color(0xFF64748B),
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 18),
                                   SizedBox(
-                                    width: 170,
-                                    height: 170,
+                                    width: 162,
+                                    height: 162,
                                     child: AnimatedBuilder(
                                       animation: _gaugeAnimation,
-                                      builder: (context, child) {
-                                        final animatedValue = punctualityRate * _gaugeAnimation.value;
+                                      builder: (context, _) {
                                         return CustomPaint(
                                           painter: _CircularScorePainter(
-                                            percentage: animatedValue / 100.0,
-                                            trackColor: const Color(0xFFEEF2F6),
+                                            percentage: gaugeRatio * _gaugeAnimation.value,
+                                            trackColor: const Color(0xFFEFF6FF),
                                             progressGradient: const LinearGradient(
-                                              colors: [Color(0xFF2563EB), Color(0xFF38BDF8)],
-                                              begin: Alignment.topCenter,
-                                              end: Alignment.bottomCenter,
+                                              colors: [Color(0xFF2563EB), Color(0xFF10B981)],
                                             ),
                                           ),
                                           child: Center(
@@ -275,20 +447,20 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
                                                 Text(
-                                                  "${animatedValue.toStringAsFixed(0)}%",
+                                                  workedFormatted,
                                                   style: const TextStyle(
                                                     color: Color(0xFF0F172A),
-                                                    fontSize: 36,
+                                                    fontSize: 25,
                                                     fontWeight: FontWeight.w900,
-                                                    letterSpacing: -1.0,
+                                                    letterSpacing: -0.8,
                                                   ),
                                                 ),
                                                 const SizedBox(height: 2),
-                                                const Text(
-                                                  "Score Assiduité",
-                                                  style: TextStyle(
+                                                Text(
+                                                  expectedMinutes > 0 ? "sur $expectedFormatted prévus" : expectedFormatted,
+                                                  style: const TextStyle(
                                                     color: Color(0xFF64748B),
-                                                    fontSize: 12,
+                                                    fontSize: 11,
                                                     fontWeight: FontWeight.w600,
                                                   ),
                                                 ),
@@ -299,135 +471,101 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
                                       },
                                     ),
                                   ),
-
-                                  const SizedBox(height: 24),
-
-                                  // Ligne de Métadonnées Shift : Total Temps & Objectif
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFF8FAFC),
-                                      borderRadius: BorderRadius.circular(18),
-                                    ),
-                                    child: Row(
+                                  const SizedBox(height: 16),
+                                  if (_periodKey == 'day')
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceAround,
                                       children: [
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              const Text(
-                                                "Temps Présence",
-                                                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11, fontWeight: FontWeight.bold),
-                                              ),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                _selectedPeriodIndex == 2
-                                                    ? workedHoursMonth
-                                                    : (workedHoursWeek != "0.0h" ? workedHoursWeek : "7h 44m"),
-                                                style: const TextStyle(
-                                                  color: Color(0xFF0F172A),
-                                                  fontSize: 16,
-                                                  fontWeight: FontWeight.w800,
-                                                  letterSpacing: -0.3,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        Container(width: 1, height: 32, color: const Color(0xFFE2E8F0)),
-                                        Expanded(
-                                          child: Padding(
-                                            padding: const EdgeInsets.only(left: 16),
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              children: [
-                                                const Text(
-                                                  "Objectif Shift",
-                                                  style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11, fontWeight: FontWeight.bold),
-                                                ),
-                                                const SizedBox(height: 2),
-                                                Text(
-                                                  "8h 00m",
-                                                  style: const TextStyle(
-                                                    color: Color(0xFF0F172A),
-                                                    fontSize: 16,
-                                                    fontWeight: FontWeight.w800,
-                                                    letterSpacing: -0.3,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
+                                        _buildTimeSummaryCol("Arrivée", firstIn, const Color(0xFF10B981)),
+                                        Container(width: 1, height: 24, color: const Color(0xFFE2E8F0)),
+                                        _buildTimeSummaryCol("Départ", lastOut, const Color(0xFF2563EB)),
+                                        Container(width: 1, height: 24, color: const Color(0xFFE2E8F0)),
+                                        _buildTimeSummaryCol("Objectif", expectedFormatted, const Color(0xFF64748B)),
+                                      ],
+                                    )
+                                  else
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                                      children: [
+                                        _buildTimeSummaryCol("Jours pointés", "$checkInDays j", const Color(0xFF10B981)),
+                                        Container(width: 1, height: 24, color: const Color(0xFFE2E8F0)),
+                                        _buildTimeSummaryCol("Jours ouvrés", "$expectedWorkDays j", const Color(0xFF2563EB)),
+                                        Container(width: 1, height: 24, color: const Color(0xFFE2E8F0)),
+                                        _buildTimeSummaryCol("Volume prévu", expectedFormatted, const Color(0xFF64748B)),
                                       ],
                                     ),
-                                  ),
                                 ],
                               ),
                             ),
 
-                            const SizedBox(height: 18),
+                            const SizedBox(height: 16),
 
-                            // Grille 2x2 Mini-Bento Cards (Identique à l'image de référence)
+                            // Grille Bento 2x2 métriques réelles avec icônes SVG
                             GridView.count(
                               crossAxisCount: 2,
                               shrinkWrap: true,
                               physics: const NeverScrollableScrollPhysics(),
-                              mainAxisSpacing: 14,
-                              crossAxisSpacing: 14,
-                              childAspectRatio: 1.35,
+                              mainAxisSpacing: 12,
+                              crossAxisSpacing: 12,
+                              childAspectRatio: 1.5,
                               children: [
                                 _buildMiniBentoCard(
-                                  icon: Icons.access_time_filled_rounded,
-                                  iconColor: const Color(0xFF2563EB),
-                                  iconBg: const Color(0xFFEFF6FF),
-                                  title: "Arrivée Matinale",
-                                  value: firstCheckIn,
-                                  statusBadge: firstCheckIn != "--:--" ? "Certifiée" : "En attente",
-                                  badgeColor: firstCheckIn != "--:--" ? const Color(0xFF10B981) : const Color(0xFF94A3B8),
-                                ),
-                                _buildMiniBentoCard(
-                                  icon: Icons.logout_rounded,
-                                  iconColor: const Color(0xFF64748B),
-                                  iconBg: const Color(0xFFF1F5F9),
-                                  title: "Départ Soirée",
-                                  value: checkOutTime,
-                                  statusBadge: checkOutTime != "--:--" ? "Effectué" : "En attente",
-                                  badgeColor: checkOutTime != "--:--" ? const Color(0xFF10B981) : const Color(0xFF94A3B8),
-                                ),
-                                _buildMiniBentoCard(
-                                  icon: Icons.timer_outlined,
-                                  iconColor: lateMinutes > 0 ? const Color(0xFFEF4444) : const Color(0xFF10B981),
-                                  iconBg: lateMinutes > 0 ? const Color(0xFFFEE2E2) : const Color(0xFFECFDF5),
-                                  title: "Retard Notifié",
-                                  value: "$lateMinutes min",
-                                  statusBadge: lateMinutes == 0 ? "Parfait" : "Tolérance",
-                                  badgeColor: lateMinutes == 0 ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
-                                ),
-                                _buildMiniBentoCard(
-                                  icon: Icons.shield_rounded,
+                                  svgName: 'clock',
                                   iconColor: const Color(0xFF10B981),
                                   iconBg: const Color(0xFFECFDF5),
-                                  title: "Sécurité & Box",
-                                  value: "100%",
-                                  statusBadge: "GPS & Wi-Fi",
+                                  title: "Ponctualité",
+                                  value: hasPunctualityData && punctualityRate != null
+                                      ? "${punctualityRate.toInt()}%"
+                                      : "—",
+                                  statusBadge: !hasPunctualityData
+                                      ? "Aucune donnée"
+                                      : (punctualityRate! >= 90 ? "Excellent" : "À suivre"),
+                                  badgeColor: !hasPunctualityData
+                                      ? const Color(0xFF64748B)
+                                      : (punctualityRate! >= 90 ? const Color(0xFF10B981) : const Color(0xFFF59E0B)),
+                                ),
+                                _buildMiniBentoCard(
+                                  svgName: 'fingerprint',
+                                  iconColor: const Color(0xFF2563EB),
+                                  iconBg: const Color(0xFFEFF6FF),
+                                  title: "Pointages",
+                                  value: "$totalPunches",
+                                  statusBadge: "$checkInDays / $expectedWorkDays j",
                                   badgeColor: const Color(0xFF2563EB),
+                                ),
+                                _buildMiniBentoCard(
+                                  svgName: 'timer',
+                                  iconColor: lateMinutes > 0 ? const Color(0xFFE11D48) : const Color(0xFFF59E0B),
+                                  iconBg: lateMinutes > 0 ? const Color(0xFFFFF1F2) : const Color(0xFFFFFBEB),
+                                  title: "Cumul Retards",
+                                  value: "$lateMinutes min",
+                                  statusBadge: lateCount == 0 ? "0 retard" : "$lateCount fois",
+                                  badgeColor: lateCount == 0 ? const Color(0xFF10B981) : const Color(0xFFE11D48),
+                                ),
+                                _buildMiniBentoCard(
+                                  svgName: pendingSyncCount == 0 ? 'check' : 'refresh',
+                                  iconColor: const Color(0xFF8B5CF6),
+                                  iconBg: const Color(0xFFF3E8FF),
+                                  title: "Synchronisation",
+                                  value: pendingSyncCount == 0 ? "À jour" : "$pendingSyncCount en attente",
+                                  statusBadge: pendingSyncCount == 0 ? "Cloud synced" : "Hors-ligne",
+                                  badgeColor: pendingSyncCount == 0 ? const Color(0xFF10B981) : const Color(0xFFD97706),
                                 ),
                               ],
                             ),
 
-                            const SizedBox(height: 24),
+                            const SizedBox(height: 22),
 
-                            // En-tête Historique des Pointages
+                            // En-tête Journal & Filtres
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 const Text(
-                                  "Derniers Pointages Certifiés",
+                                  "Journal de Pointage",
                                   style: TextStyle(
                                     color: Color(0xFF0F172A),
                                     fontWeight: FontWeight.w800,
-                                    fontSize: 16,
+                                    fontSize: 15,
                                     letterSpacing: -0.3,
                                   ),
                                 ),
@@ -436,50 +574,48 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
                                   decoration: BoxDecoration(
                                     color: Colors.white,
                                     borderRadius: BorderRadius.circular(10),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(alpha: 0.04),
-                                        blurRadius: 6,
-                                        offset: const Offset(0, 2),
-                                      ),
-                                    ],
+                                    border: Border.all(color: const Color(0xFFE2E8F0)),
                                   ),
                                   child: Text(
-                                    "${_recentPunches.length} enregistrés",
+                                    "${visibleLogs.length} / ${_periodLogs.length}",
                                     style: const TextStyle(
-                                      color: Color(0xFF64748B),
+                                      color: Color(0xFF1D4ED8),
                                       fontSize: 11,
-                                      fontWeight: FontWeight.bold,
+                                      fontWeight: FontWeight.w800,
                                     ),
                                   ),
                                 ),
                               ],
                             ),
-
+                            const SizedBox(height: 10),
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  _buildLogFilterChip('ALL', 'Tous'),
+                                  _buildLogFilterChip('CHECK_IN', 'Arrivées'),
+                                  _buildLogFilterChip('BREAK', 'Pauses'),
+                                  _buildLogFilterChip('CHECK_OUT', 'Départs'),
+                                ],
+                              ),
+                            ),
                             const SizedBox(height: 12),
 
-                            // Liste des Pointages Blancs Bento
-                            if (_recentPunches.isEmpty)
+                            if (visibleLogs.isEmpty)
                               Container(
                                 width: double.infinity,
-                                padding: const EdgeInsets.all(28),
+                                padding: const EdgeInsets.all(24),
                                 decoration: BoxDecoration(
                                   color: Colors.white,
-                                  borderRadius: BorderRadius.circular(22),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: const Color(0xFF1E3A8A).withValues(alpha: 0.05),
-                                      blurRadius: 16,
-                                      offset: const Offset(0, 4),
-                                    ),
-                                  ],
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(color: const Color(0xFFE2E8F0)),
                                 ),
                                 child: const Column(
                                   children: [
-                                    Icon(Icons.history_toggle_off_rounded, color: Color(0xFF94A3B8), size: 40),
+                                    WatilloSvg('clock', color: Color(0xFF94A3B8), size: 34),
                                     SizedBox(height: 10),
                                     Text(
-                                      "Aucun pointage pour le moment",
+                                      "Aucun pointage sur cette période",
                                       style: TextStyle(color: Color(0xFF0F172A), fontWeight: FontWeight.bold, fontSize: 14),
                                     ),
                                     SizedBox(height: 4),
@@ -495,11 +631,9 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
                               ListView.separated(
                                 shrinkWrap: true,
                                 physics: const NeverScrollableScrollPhysics(),
-                                itemCount: _recentPunches.length,
+                                itemCount: visibleLogs.length,
                                 separatorBuilder: (_, __) => const SizedBox(height: 10),
-                                itemBuilder: (context, index) {
-                                  return _buildBentoPunchTile(_recentPunches[index]);
-                                },
+                                itemBuilder: (context, index) => _buildBentoPunchTile(visibleLogs[index]),
                               ),
 
                             const SizedBox(height: 22),
@@ -614,19 +748,57 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ),
             ),
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _buildPeriodTab(int index, String label) {
-    final bool isSelected = _selectedPeriodIndex == index;
+  Widget _buildLogFilterChip(String key, String label) {
+    final active = _punchFilter == key;
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: ChoiceChip(
+        label: Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+        selected: active,
+        selectedColor: const Color(0xFF1D4ED8),
+        backgroundColor: Colors.white,
+        labelStyle: TextStyle(color: active ? Colors.white : const Color(0xFF475569)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(11),
+          side: BorderSide(color: active ? const Color(0xFF1D4ED8) : const Color(0xFFCBD5E1)),
+        ),
+        onSelected: (_) => setState(() => _punchFilter = key),
+      ),
+    );
+  }
+
+  Widget _buildTimeSummaryCol(String label, String value, Color accent) {
+    return Column(
+      children: [
+        Text(
+          label,
+          style: const TextStyle(color: Color(0xFF64748B), fontSize: 10.5, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          value,
+          style: TextStyle(color: accent, fontSize: 13, fontWeight: FontWeight.w900),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPeriodTab(String key, String label) {
+    final bool isSelected = _periodKey == key;
     return Expanded(
       child: GestureDetector(
         onTap: () {
-          setState(() => _selectedPeriodIndex = index);
+          setState(() {
+            _periodKey = key;
+            _anchorDate = DateTime.now();
+          });
           _loadStats();
         },
         child: AnimatedContainer(
@@ -649,7 +821,7 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
             child: Text(
               label,
               style: TextStyle(
-                color: isSelected ? const Color(0xFF1D4ED8) : Colors.white.withValues(alpha: 0.8),
+                color: isSelected ? const Color(0xFF1D4ED8) : Colors.white.withValues(alpha: 0.82),
                 fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
                 fontSize: 12,
               ),
@@ -660,24 +832,8 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
     );
   }
 
-  String _getPeriodLabel(int periodIndex) {
-    final now = DateTime.now();
-    switch (periodIndex) {
-      case 0:
-        return "Aujourd'hui, ${DateFormat('d MMMM yyyy', 'fr_FR').format(now)}";
-      case 1:
-        return "Semaine en cours (${widget.session.workingDays.length}j)";
-      case 2:
-        return DateFormat('MMMM yyyy', 'fr_FR').format(now).toUpperCase();
-      case 3:
-        return "Année ${now.year}";
-      default:
-        return "Période active";
-    }
-  }
-
   Widget _buildMiniBentoCard({
-    required IconData icon,
+    required String svgName,
     required Color iconColor,
     required Color iconBg,
     required String title,
@@ -712,20 +868,24 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
                   color: iconBg,
                   borderRadius: BorderRadius.circular(11),
                 ),
-                child: Icon(icon, color: iconColor, size: 18),
+                child: Center(child: WatilloSvg(svgName, color: iconColor, size: 17)),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                decoration: BoxDecoration(
-                  color: badgeColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  statusBadge,
-                  style: TextStyle(
-                    color: badgeColor,
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w800,
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                  decoration: BoxDecoration(
+                    color: badgeColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    statusBadge,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: badgeColor,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
               ),
@@ -736,11 +896,13 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
             children: [
               Text(
                 value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: Color(0xFF0F172A),
-                  fontSize: 17,
+                  fontSize: 16.5,
                   fontWeight: FontWeight.w900,
-                  letterSpacing: -0.5,
+                  letterSpacing: -0.4,
                 ),
               ),
               const SizedBox(height: 1),
@@ -762,41 +924,42 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
   Widget _buildBentoPunchTile(PunchModel punch) {
     Color accentColor;
     Color lightBg;
-    IconData iconData;
+    String svgName;
     String actionTitle;
 
     switch (punch.type) {
       case PunchType.checkIn:
         accentColor = const Color(0xFF10B981);
         lightBg = const Color(0xFFECFDF5);
-        iconData = Icons.login_rounded;
+        svgName = 'login';
         actionTitle = "Prise de Poste (Arrivée)";
         break;
       case PunchType.breakStart:
         accentColor = const Color(0xFFF59E0B);
         lightBg = const Color(0xFFFFFBEB);
-        iconData = Icons.coffee_rounded;
+        svgName = 'coffee';
         actionTitle = "Départ en Pause Déjeuner";
         break;
       case PunchType.breakEnd:
         accentColor = const Color(0xFF2563EB);
         lightBg = const Color(0xFFEFF6FF);
-        iconData = Icons.play_arrow_rounded;
+        svgName = 'zap';
         actionTitle = "Reprise de Poste";
         break;
       case PunchType.checkOut:
         accentColor = const Color(0xFF64748B);
         lightBg = const Color(0xFFF1F5F9);
-        iconData = Icons.logout_rounded;
+        svgName = 'logout';
         actionTitle = "Fin de Journée (Départ)";
         break;
     }
 
     final timeStr = DateFormat('HH:mm').format(punch.recordedAtUtc.toLocal());
     final dateStr = DateFormat('dd/MM/yyyy').format(punch.recordedAtUtc.toLocal());
+    final isSynced = punch.syncStatus == SyncStatus.synced;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
@@ -817,9 +980,9 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
               color: lightBg,
               borderRadius: BorderRadius.circular(13),
             ),
-            child: Icon(iconData, color: accentColor, size: 21),
+            child: Center(child: WatilloSvg(svgName, color: accentColor, size: 19)),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 13),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -832,8 +995,10 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
                     fontSize: 13.5,
                   ),
                 ),
-                const SizedBox(height: 3),
-                Row(
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
                   children: [
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -842,9 +1007,10 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.location_on, color: Color(0xFF10B981), size: 10),
-                          const SizedBox(width: 2),
+                          const WatilloSvg('map_pin', color: Color(0xFF10B981), size: 10),
+                          const SizedBox(width: 3),
                           Text(
                             "${punch.distanceToSiteMeters.toStringAsFixed(0)}m",
                             style: const TextStyle(
@@ -856,8 +1022,7 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
                         ],
                       ),
                     ),
-                    if (punch.wifiBssid != null) ...[
-                      const SizedBox(width: 6),
+                    if (punch.wifiBssid != null)
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
@@ -865,11 +1030,12 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: const Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.wifi, color: Color(0xFF4F46E5), size: 10),
-                            SizedBox(width: 2),
+                            WatilloSvg('wifi', color: Color(0xFF4F46E5), size: 10),
+                            SizedBox(width: 3),
                             Text(
-                              "Box Wi-Fi",
+                              "Wi-Fi Box",
                               style: TextStyle(
                                 color: Color(0xFF4F46E5),
                                 fontSize: 10,
@@ -879,12 +1045,27 @@ class _StatsTabState extends State<StatsTab> with SingleTickerProviderStateMixin
                           ],
                         ),
                       ),
-                    ],
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: isSynced ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        isSynced ? "Synchronisé" : "En attente",
+                        style: TextStyle(
+                          color: isSynced ? const Color(0xFF047857) : const Color(0xFFB45309),
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ],
             ),
           ),
+          const SizedBox(width: 8),
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -932,7 +1113,6 @@ class _CircularScorePainter extends CustomPainter {
     final radius = (size.width - 18) / 2;
     const strokeWidth = 14.0;
 
-    // 1. Cercle de fond (track)
     final trackPaint = Paint()
       ..color = trackColor
       ..style = PaintingStyle.stroke
@@ -941,7 +1121,6 @@ class _CircularScorePainter extends CustomPainter {
 
     canvas.drawCircle(center, radius, trackPaint);
 
-    // 2. Arc de progression dégradé
     if (percentage > 0) {
       final rect = Rect.fromCircle(center: center, radius: radius);
       final progressPaint = Paint()

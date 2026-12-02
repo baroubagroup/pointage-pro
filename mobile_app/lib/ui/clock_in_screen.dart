@@ -13,6 +13,7 @@ import 'colleague_assistance_dialog.dart';
 import 'enrollment_screen.dart';
 import 'justification_modal.dart';
 import 'watillo_logo.dart';
+import 'watillo_svg_icons.dart';
 
 enum DayWorkState {
   notArrived,
@@ -23,8 +24,9 @@ enum DayWorkState {
 
 class ClockInScreen extends StatefulWidget {
   final EmployeeSession session;
+  final Future<void> Function(EmployeeSession)? onSwitchSession;
 
-  const ClockInScreen({super.key, required this.session});
+  const ClockInScreen({super.key, required this.session, this.onSwitchSession});
 
   @override
   State<ClockInScreen> createState() => _ClockInScreenState();
@@ -130,15 +132,15 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
         meta.deviceId,
       );
       if (!isStillActive && mounted) {
-        await _syncService.clearEmployeeSession();
-        _showDeviceUnboundDialog();
+        final nextSession = await _syncService.leaveCompanyMembership(widget.session.id);
+        _showDeviceUnboundDialog(nextSession);
       }
     } catch (e) {
       debugPrint("Erreur vérification liaison: $e");
     }
   }
 
-  void _showDeviceUnboundDialog() {
+  void _showDeviceUnboundDialog([EmployeeSession? fallbackSession]) {
     if (!mounted) return;
     showDialog(
       context: context,
@@ -153,11 +155,21 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
             Text("Appareil Dissocié", style: TextStyle(color: Color(0xFF0F172A), fontSize: 16, fontWeight: FontWeight.bold)),
           ],
         ),
-        content: const Text(
-          "Ce smartphone a été délié de votre compte par votre superviseur ou la session a expiré.\n\nVeuillez scanner à nouveau votre QR code d'enrôlement ou saisir votre code d'activation.",
-          style: TextStyle(color: Color(0xFF64748B), fontSize: 13),
+        content: Text(
+          fallbackSession != null
+              ? "Ce smartphone a été délié de ${widget.session.orgName} par son responsable.\n\nVos autres espaces d'entreprise restent actifs. Vous pouvez basculer vers ${fallbackSession.orgName} ou réenrôler cet établissement."
+              : "Ce smartphone a été délié de votre compte par votre superviseur ou la session a expiré.\n\nVeuillez scanner à nouveau votre QR code d'enrôlement ou saisir votre code d'activation.",
+          style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
         ),
         actions: [
+          if (fallbackSession != null)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                widget.onSwitchSession?.call(fallbackSession);
+              },
+              child: Text("Basculer vers ${fallbackSession.orgName}"),
+            ),
           ElevatedButton(
             onPressed: () {
               Navigator.of(context).pushAndRemoveUntil(
@@ -431,8 +443,8 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
         meta.deviceId,
       );
       if (!isStillActive) {
-        await _syncService.clearEmployeeSession();
-        if (mounted) _showDeviceUnboundDialog();
+        final nextSession = await _syncService.leaveCompanyMembership(widget.session.id);
+        if (mounted) _showDeviceUnboundDialog(nextSession);
         return;
       }
     } catch (_) {}
@@ -1546,20 +1558,53 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
                       ],
                     ),
                     const SizedBox(height: 1),
-                    Text(
-                      "${widget.session.orgName} • ${widget.session.matricule}",
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.85),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
+                    GestureDetector(
+                      onTap: _openWorkspaceSwitcherSheet,
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              "${widget.session.orgName} • ${widget.session.matricule}",
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.9),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const WatilloSvg('switch_org', size: 11, color: Colors.white),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
               const SizedBox(width: 8),
+              InkWell(
+                onTap: _openWorkspaceSwitcherSheet,
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.22)),
+                  ),
+                  child: const Center(child: WatilloSvg('building', size: 18, color: Colors.white)),
+                ),
+              ),
+              const SizedBox(width: 6),
               InkWell(
                 onTap: _showNotificationsDialog,
                 borderRadius: BorderRadius.circular(14),
@@ -1577,6 +1622,135 @@ class _ClockInScreenState extends State<ClockInScreen> with SingleTickerProvider
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openWorkspaceSwitcherSheet() async {
+    final memberships = await _syncService.getEmployeeMemberships();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Row(
+                  children: [
+                    WatilloSvg('building', size: 20, color: Color(0xFF1D4ED8)),
+                    SizedBox(width: 8),
+                    Text(
+                      'Mes Entreprises',
+                      style: TextStyle(color: Color(0xFF0F172A), fontSize: 16.5, fontWeight: FontWeight.w900),
+                    ),
+                  ],
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  icon: const Icon(Icons.close_rounded, color: Color(0xFF64748B)),
+                ),
+              ],
+            ),
+            const Text(
+              'Basculez d\'une entreprise à l\'autre sur le même téléphone sans perdre vos pointages.',
+              style: TextStyle(color: Color(0xFF64748B), fontSize: 11.5),
+            ),
+            const SizedBox(height: 14),
+            ...memberships.map((m) {
+              final isCurrent = m.id == widget.session.id;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: isCurrent ? const Color(0xFFEFF6FF) : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: isCurrent ? const Color(0xFF2563EB) : const Color(0xFFE2E8F0),
+                    width: isCurrent ? 1.5 : 1,
+                  ),
+                ),
+                child: ListTile(
+                  dense: true,
+                  leading: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: isCurrent ? const Color(0xFF1D4ED8) : const Color(0xFFE2E8F0),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Center(
+                      child: WatilloSvg(
+                        'building',
+                        size: 18,
+                        color: isCurrent ? Colors.white : const Color(0xFF475569),
+                      ),
+                    ),
+                  ),
+                  title: Text(
+                    m.orgName,
+                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: Color(0xFF0F172A)),
+                  ),
+                  subtitle: Text(
+                    '${m.establishmentName} • ${m.matricule}',
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                  ),
+                  trailing: isCurrent
+                      ? Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Text(
+                            'Actif',
+                            style: TextStyle(color: Color(0xFF047857), fontSize: 10.5, fontWeight: FontWeight.w900),
+                          ),
+                        )
+                      : const WatilloSvg('switch_org', size: 17, color: Color(0xFF1D4ED8)),
+                  onTap: isCurrent
+                      ? null
+                      : () async {
+                          Navigator.pop(ctx);
+                          await widget.onSwitchSession?.call(m);
+                        },
+                ),
+              );
+            }),
+            const SizedBox(height: 6),
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: ElevatedButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => EnrollmentScreen(
+                        isAddingWorkspace: true,
+                        onWorkspaceAdded: (s) => widget.onSwitchSession?.call(s),
+                      ),
+                    ),
+                  );
+                },
+                icon: const WatilloSvg('plus', size: 16, color: Colors.white),
+                label: const Text('Rejoindre une nouvelle entreprise', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF1D4ED8),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

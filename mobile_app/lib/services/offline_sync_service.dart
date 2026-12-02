@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -32,6 +33,17 @@ class OfflineSyncService {
   static final OfflineSyncService _instance = OfflineSyncService._internal();
   factory OfflineSyncService() => _instance;
   OfflineSyncService._internal();
+
+  static final Random _secureRand = Random.secure();
+  static const String _tokenAlphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+
+  static String generateSecureEnrollmentToken() {
+    final chars = List<String>.generate(
+      12,
+      (_) => _tokenAlphabet[_secureRand.nextInt(_tokenAlphabet.length)],
+    ).join();
+    return 'WTL-${chars.substring(0, 4)}-${chars.substring(4, 8)}-${chars.substring(8, 12)}';
+  }
 
   Database? _db;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
@@ -98,30 +110,93 @@ class OfflineSyncService {
     ''');
   }
 
-  Future<void> _ensureEmployeeSessionColumns(Database db) async {
+  Future<void> _ensureTableColumns(Database db, String tableName) async {
     try {
-      final info = await db.rawQuery('PRAGMA table_info(employee_session)');
+      final info = await db.rawQuery('PRAGMA table_info($tableName)');
       final cols = info.map((r) => r['name']?.toString()).toSet();
       if (!cols.contains('org_id')) {
-        await db.execute("ALTER TABLE employee_session ADD COLUMN org_id TEXT");
+        await db.execute("ALTER TABLE $tableName ADD COLUMN org_id TEXT");
       }
       if (!cols.contains('org_name')) {
-        await db.execute("ALTER TABLE employee_session ADD COLUMN org_name TEXT");
+        await db.execute("ALTER TABLE $tableName ADD COLUMN org_name TEXT");
       }
       if (!cols.contains('org_code')) {
-        await db.execute("ALTER TABLE employee_session ADD COLUMN org_code TEXT");
+        await db.execute("ALTER TABLE $tableName ADD COLUMN org_code TEXT");
       }
       if (!cols.contains('schedule_category')) {
-        await db.execute("ALTER TABLE employee_session ADD COLUMN schedule_category TEXT DEFAULT 'Continu'");
+        await db.execute("ALTER TABLE $tableName ADD COLUMN schedule_category TEXT DEFAULT 'Continu'");
       }
       if (!cols.contains('weekly_hours')) {
-        await db.execute("ALTER TABLE employee_session ADD COLUMN weekly_hours REAL DEFAULT 40.0");
+        await db.execute("ALTER TABLE $tableName ADD COLUMN weekly_hours REAL DEFAULT 40.0");
       }
       if (!cols.contains('schedule_day_overrides')) {
-        await db.execute("ALTER TABLE employee_session ADD COLUMN schedule_day_overrides TEXT DEFAULT '{}'");
+        await db.execute("ALTER TABLE $tableName ADD COLUMN schedule_day_overrides TEXT DEFAULT '{}'");
       }
       if (!cols.contains('active_missions')) {
-        await db.execute("ALTER TABLE employee_session ADD COLUMN active_missions TEXT DEFAULT '[]'");
+        await db.execute("ALTER TABLE $tableName ADD COLUMN active_missions TEXT DEFAULT '[]'");
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _ensureMembershipsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS employee_memberships (
+        id TEXT PRIMARY KEY,
+        org_id TEXT,
+        org_name TEXT,
+        org_code TEXT,
+        full_name TEXT NOT NULL,
+        phone TEXT,
+        role TEXT NOT NULL,
+        enrollment_token TEXT NOT NULL,
+        establishment_id TEXT NOT NULL,
+        establishment_name TEXT NOT NULL,
+        bound_device_id TEXT,
+        device_model TEXT,
+        employee_matricule TEXT,
+        face_embedding_vector TEXT,
+        face_update_count INTEGER DEFAULT 0,
+        establishment_lat REAL,
+        establishment_lng REAL,
+        establishment_radius REAL,
+        schedule_id TEXT,
+        schedule_name TEXT,
+        schedule_category TEXT,
+        weekly_hours REAL,
+        schedule_day_overrides TEXT,
+        active_missions TEXT,
+        working_days TEXT,
+        morning_start TEXT,
+        morning_end TEXT,
+        lunch_start TEXT,
+        lunch_end TEXT,
+        afternoon_start TEXT,
+        afternoon_end TEXT,
+        tolerance_minutes INTEGER,
+        joined_at_ms INTEGER DEFAULT 0
+      )
+    ''');
+  }
+
+  Future<void> _migrateLegacySessionToMemberships(Database db) async {
+    try {
+      final legacyRows = await db.query('employee_session');
+      if (legacyRows.isEmpty) return;
+      for (final row in legacyRows) {
+        final copy = Map<String, dynamic>.from(row)
+          ..['joined_at_ms'] = DateTime.now().millisecondsSinceEpoch;
+        await db.insert('employee_memberships', copy, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      final activeMeta = await db.query('app_meta', where: 'meta_key = ?', whereArgs: ['active_membership_id'], limit: 1);
+      if (activeMeta.isEmpty) {
+        final firstId = legacyRows.first['id']?.toString() ?? '';
+        if (firstId.isNotEmpty) {
+          await db.insert(
+            'app_meta',
+            {'meta_key': 'active_membership_id', 'meta_value': firstId},
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
       }
     } catch (_) {}
   }
@@ -133,10 +208,14 @@ class OfflineSyncService {
       version: 1,
       onOpen: (db) async {
         await _ensureMetaTable(db);
-        await _ensureEmployeeSessionColumns(db);
+        await _ensureMembershipsTable(db);
+        await _ensureTableColumns(db, 'employee_session');
+        await _ensureTableColumns(db, 'employee_memberships');
+        await _migrateLegacySessionToMemberships(db);
       },
       onCreate: (db, version) async {
         await _ensureMetaTable(db);
+        await _ensureMembershipsTable(db);
         // Table des sessions collaborateur
         await db.execute('''
           CREATE TABLE employee_session (
@@ -202,45 +281,153 @@ class OfflineSyncService {
     );
   }
 
-  // ==================== GESTION DE LA SESSION PERSISTANTE ====================
+  // ==================== GESTION DE LA SESSION & MULTI-ENTREPRISES ====================
 
   Future<EmployeeSession?> getStoredEmployeeSession() async {
     try {
       final db = _db ?? await _initDatabase();
+      final activeId = await getMetaValue('active_membership_id');
+      if (activeId != null && activeId.isNotEmpty) {
+        final matched = await db.query(
+          'employee_memberships',
+          where: 'id = ?',
+          whereArgs: [activeId],
+          limit: 1,
+        );
+        if (matched.isNotEmpty) {
+          return EmployeeSession.fromMap(matched.first);
+        }
+      }
+      final anyMembership = await db.query('employee_memberships', orderBy: 'joined_at_ms DESC', limit: 1);
+      if (anyMembership.isNotEmpty) {
+        final s = EmployeeSession.fromMap(anyMembership.first);
+        await setMetaValue('active_membership_id', s.id);
+        return s;
+      }
       final List<Map<String, dynamic>> maps = await db.query('employee_session', limit: 1);
       if (maps.isNotEmpty) {
         return EmployeeSession.fromMap(maps.first);
       }
     } catch (e) {
-      print("Erreur getStoredEmployeeSession: $e");
+      debugPrint("Erreur getStoredEmployeeSession: $e");
     }
     return null;
   }
 
+  Future<List<EmployeeSession>> getEmployeeMemberships() async {
+    try {
+      final db = _db ?? await _initDatabase();
+      final rows = await db.query('employee_memberships', orderBy: 'org_name ASC');
+      return rows.map((r) => EmployeeSession.fromMap(r)).toList();
+    } catch (e) {
+      debugPrint("Erreur getEmployeeMemberships: $e");
+      return [];
+    }
+  }
+
   Future<void> saveEmployeeSession(EmployeeSession session) async {
     final db = _db ?? await _initDatabase();
-    await db.delete('employee_session'); // Nettoyage de la précédente session
-    await db.insert('employee_session', session.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+    final map = Map<String, dynamic>.from(session.toMap());
+    await db.insert(
+      'employee_memberships',
+      {
+        ...map,
+        'joined_at_ms': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await db.delete('employee_session');
+    await db.insert('employee_session', map, conflictAlgorithm: ConflictAlgorithm.replace);
+    await setMetaValue('active_membership_id', session.id);
+  }
+
+  Future<void> _upsertMembershipOnly(EmployeeSession session) async {
+    final db = _db ?? await _initDatabase();
+    final map = Map<String, dynamic>.from(session.toMap());
+    await db.insert(
+      'employee_memberships',
+      {
+        ...map,
+        'joined_at_ms': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    final activeId = await getMetaValue('active_membership_id');
+    if (activeId == session.id) {
+      await db.delete('employee_session');
+      await db.insert('employee_session', map, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+  }
+
+  Future<EmployeeSession?> switchActiveMembership(String employeeId) async {
+    final db = _db ?? await _initDatabase();
+    final rows = await db.query(
+      'employee_memberships',
+      where: 'id = ?',
+      whereArgs: [employeeId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final selected = EmployeeSession.fromMap(rows.first);
+    await db.delete('employee_session');
+    await db.insert('employee_session', selected.toMap(), conflictAlgorithm: ConflictAlgorithm.replace);
+    await setMetaValue('active_membership_id', selected.id);
+    // Rafraîchit silencieusement si en ligne sans bloquer le switch
+    final refreshed = await refreshSessionFromCloud(selected);
+    return refreshed ?? selected;
+  }
+
+  Future<EmployeeSession?> leaveCompanyMembership(String employeeId) async {
+    final db = _db ?? await _initDatabase();
+    final rows = await db.query('employee_memberships', where: 'id = ?', whereArgs: [employeeId], limit: 1);
+    final orgId = rows.isNotEmpty ? (rows.first['org_id']?.toString() ?? '') : '';
+    await db.delete('employee_memberships', where: 'id = ?', whereArgs: [employeeId]);
+    if (orgId.isNotEmpty) {
+      await db.delete('app_meta', where: 'meta_key = ?', whereArgs: ['device_locked_emp_org_$orgId']);
+    }
+    final legacyLock = await getMetaValue('device_locked_employee_id');
+    if (legacyLock == employeeId) {
+      await db.delete('app_meta', where: 'meta_key IN (?, ?)', whereArgs: ['device_locked_employee_id', 'device_locked_org_id']);
+    }
+    final remaining = await db.query('employee_memberships', orderBy: 'joined_at_ms DESC', limit: 1);
+    if (remaining.isNotEmpty) {
+      final nextSession = EmployeeSession.fromMap(remaining.first);
+      await saveEmployeeSession(nextSession);
+      return nextSession;
+    }
+    await db.delete('employee_session');
+    await db.delete('app_meta', where: 'meta_key = ?', whereArgs: ['active_membership_id']);
+    return null;
   }
 
   Future<void> clearEmployeeSession() async {
     final db = _db ?? await _initDatabase();
+    await db.delete('employee_memberships');
     await db.delete('employee_session');
+    await db.delete('app_meta', where: "meta_key = ? OR meta_key LIKE ? OR meta_key IN (?, ?)", whereArgs: [
+      'active_membership_id',
+      'device_locked_emp_org_%',
+      'device_locked_employee_id',
+      'device_locked_org_id',
+    ]);
   }
 
   // ==================== ENRÔLEMENT VIA TOKEN SUPABASE ====================
 
   /// Validation réelle du jeton d'enrôlement auprès de Supabase
   Future<EmployeeSession> enrollWithToken(String rawToken, String deviceId, String deviceModel) async {
-    final cleanToken = rawToken.trim();
+    final cleanToken = rawToken.trim().toUpperCase();
     if (cleanToken.isEmpty) {
       throw Exception("Veuillez renseigner un code d'activation.");
     }
+    if (cleanToken.length < 10) {
+      throw Exception("Code d'activation incomplet (format attendu : WTL-XXXX-XXXX-XXXX).");
+    }
 
     final encodedToken = Uri.encodeQueryComponent(cleanToken);
-    // 1. Recherche de l'employé dans Supabase avec établissement, organisation et planning
+    // 1. Recherche exacte (sans joker %) de l'employé dans Supabase avec établissement, organisation et planning
     Uri buildUrl() => Uri.parse(
-      "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code,security_config),pointage_establishments(id,name,latitude,longitude,radius_meters,wifi_ssid,wifi_bssids),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&or=(enrollment_token.eq.$encodedToken,enrollment_token.ilike.%25$encodedToken%25)&limit=1"
+      "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code,security_config),pointage_establishments(id,name,latitude,longitude,radius_meters,wifi_ssid,wifi_bssids),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&enrollment_token=ilike.$encodedToken&is_active=eq.true&limit=1"
     );
 
     late http.Response response;
@@ -471,7 +658,7 @@ class OfflineSyncService {
       final nowMs = DateTime.now().millisecondsSinceEpoch;
       final rand4 = 1000 + (nowMs % 9000);
       final generatedMat = cleanMat.isNotEmpty ? cleanMat : "${isOpen ? 'EVT' : 'REQ'}-${DateTime.now().year}-$rand4";
-      final generatedToken = "PPRO-${100000 + (DateTime.now().microsecondsSinceEpoch % 900000)}";
+      final generatedToken = generateSecureEnrollmentToken();
       final resolvedFullName = cleanName.length >= 2 ? cleanName : "Collaborateur $generatedMat";
 
       // Récupérer site et planning par défaut de l'organisation
@@ -681,7 +868,7 @@ class OfflineSyncService {
       fullName: emp['full_name'] as String? ?? 'Collaborateur',
       phone: emp['phone'] as String? ?? '',
       role: emp['role'] as String? ?? 'EMPLOYEE',
-      enrollmentToken: emp['enrollment_token'] as String? ?? fallbackToken ?? 'PPRO-ACTIVE',
+      enrollmentToken: emp['enrollment_token'] as String? ?? fallbackToken ?? 'WTL-ACTIVE',
       establishmentId: emp['default_establishment_id'] as String? ?? '00000000-0000-0000-0000-000000000010',
       establishmentName: estData?['name'] as String? ?? orgName,
       boundDeviceId: deviceId,
@@ -730,7 +917,7 @@ class OfflineSyncService {
             fallbackToken: current.enrollmentToken,
             fallbackMat: current.employeeMatricule,
           );
-          await saveEmployeeSession(updated);
+          await _upsertMembershipOnly(updated);
           return updated;
         }
       }
@@ -738,31 +925,66 @@ class OfflineSyncService {
     return null;
   }
 
-  /// Vérifie si l'appareil a été enrôlé en mode inversé par le superviseur
-  Future<EmployeeSession?> checkReverseEnrollment(String deviceId) async {
+  /// Vérifie si l'appareil a été enrôlé en mode inversé / approbation par le superviseur
+  Future<EmployeeSession?> checkReverseEnrollment(
+    String deviceId, {
+    String? pendingOrgCode,
+    String? pendingMatricule,
+  }) async {
     try {
+      final encDev = Uri.encodeQueryComponent(deviceId);
       final Uri url = Uri.parse(
-        "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code,security_config),pointage_establishments(id,name,latitude,longitude,radius_meters,wifi_ssid,wifi_bssids),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&bound_device_id=eq.$deviceId&is_enrolled=eq.true&limit=1"
+        "$_supabaseUrl/rest/v1/pointage_employees?select=*,pointage_organizations(id,name,org_code,security_config),pointage_establishments(id,name,latitude,longitude,radius_meters,wifi_ssid,wifi_bssids),pointage_schedules(id,name,category,weekly_hours,working_days,morning_start,morning_end,lunch_start,lunch_end,afternoon_start,afternoon_end,tolerance_minutes)&bound_device_id=eq.$encDev&is_enrolled=eq.true&is_active=eq.true&order=created_at.desc&limit=20"
       );
-      final response = await http.get(url, headers: _headers);
+      final response = await http.get(url, headers: _headers).timeout(const Duration(seconds: 8));
       if (response.statusCode == 200) {
         final List<dynamic> data = jsonDecode(response.body);
         if (data.isNotEmpty) {
-          final emp = Map<String, dynamic>.from(data.first);
-          final orgData = emp['pointage_organizations'];
-          final session = _buildSessionFromSupabaseEmp(
-            emp,
-            orgData: orgData is Map ? Map<String, dynamic>.from(orgData) : null,
-            deviceId: deviceId,
-            deviceModel: emp['device_model'] ?? 'Smartphone Sécurisé',
-          );
-          await saveEmployeeSession(session);
-          await saveDeviceLock(session.id, session.orgId);
-          return session;
+          final existingMemberships = await getEmployeeMemberships();
+          final existingIds = existingMemberships.map((m) => m.id).toSet();
+          final targetOrg = pendingOrgCode?.trim().toUpperCase();
+          final targetMat = pendingMatricule?.trim().toUpperCase();
+
+          Map<String, dynamic>? matchedEmp;
+          for (final raw in data) {
+            final emp = Map<String, dynamic>.from(raw as Map);
+            final orgData = emp['pointage_organizations'];
+            final empOrgCode = (orgData is Map ? orgData['org_code']?.toString() : null)?.trim().toUpperCase() ?? '';
+            final empMat = (emp['employee_matricule']?.toString() ?? '').trim().toUpperCase();
+
+            if (targetOrg != null && targetOrg.isNotEmpty) {
+              if (empOrgCode == targetOrg && (targetMat == null || targetMat.isEmpty || empMat == targetMat)) {
+                matchedEmp = emp;
+                break;
+              }
+              continue;
+            }
+            if (!existingIds.contains(emp['id']?.toString())) {
+              matchedEmp = emp;
+              break;
+            }
+          }
+
+          if (matchedEmp == null && existingIds.isEmpty && targetOrg == null) {
+            matchedEmp = Map<String, dynamic>.from(data.first as Map);
+          }
+
+          if (matchedEmp != null) {
+            final orgData = matchedEmp['pointage_organizations'];
+            final session = _buildSessionFromSupabaseEmp(
+              matchedEmp,
+              orgData: orgData is Map ? Map<String, dynamic>.from(orgData) : null,
+              deviceId: deviceId,
+              deviceModel: matchedEmp['device_model'] ?? 'Smartphone Sécurisé',
+            );
+            await saveEmployeeSession(session);
+            await saveDeviceLock(session.id, session.orgId);
+            return session;
+          }
         }
       }
     } catch (e) {
-      print("Erreur checkReverseEnrollment: $e");
+      debugPrint("Erreur checkReverseEnrollment: $e");
     }
     return null;
   }
@@ -975,14 +1197,14 @@ class OfflineSyncService {
     return count;
   }
 
-  Future<List<PunchModel>> getRecentPunches(String userId) async {
+  Future<List<PunchModel>> getRecentPunches(String userId, {int limit = 500}) async {
     final db = _db ?? await _initDatabase();
     final rows = await db.query(
       'offline_punches',
       where: 'user_id = ?',
       whereArgs: [userId],
       orderBy: 'recorded_at_utc DESC',
-      limit: 30,
+      limit: limit,
     );
     return rows.map((r) => PunchModel.fromMap(r)).toList();
   }
@@ -1133,43 +1355,51 @@ class OfflineSyncService {
       );
 
       if (response.statusCode == 200 || response.statusCode == 204) {
-        final currentSession = await getStoredEmployeeSession();
-        if (currentSession != null) {
+        final memberships = await getEmployeeMemberships();
+        EmployeeSession? targetSession;
+        for (final m in memberships) {
+          if (m.id == employeeId) {
+            targetSession = m;
+            break;
+          }
+        }
+        targetSession ??= await getStoredEmployeeSession();
+        if (targetSession != null && targetSession.id == employeeId) {
           final updated = EmployeeSession(
-            id: currentSession.id,
-            orgId: currentSession.orgId,
-            orgName: currentSession.orgName,
-            orgCode: currentSession.orgCode,
-            fullName: currentSession.fullName,
-            phone: currentSession.phone,
-            role: currentSession.role,
-            enrollmentToken: currentSession.enrollmentToken,
-            establishmentId: currentSession.establishmentId,
-            establishmentName: currentSession.establishmentName,
-            boundDeviceId: currentSession.boundDeviceId,
-            deviceModel: currentSession.deviceModel,
-            employeeMatricule: currentSession.employeeMatricule,
+            id: targetSession.id,
+            orgId: targetSession.orgId,
+            orgName: targetSession.orgName,
+            orgCode: targetSession.orgCode,
+            fullName: targetSession.fullName,
+            phone: targetSession.phone,
+            role: targetSession.role,
+            enrollmentToken: targetSession.enrollmentToken,
+            establishmentId: targetSession.establishmentId,
+            establishmentName: targetSession.establishmentName,
+            boundDeviceId: targetSession.boundDeviceId,
+            deviceModel: targetSession.deviceModel,
+            employeeMatricule: targetSession.employeeMatricule,
             faceEmbeddingVector: newVector,
             faceUpdateCount: currentUpdateCount + 1,
-            establishmentLat: currentSession.establishmentLat,
-            establishmentLng: currentSession.establishmentLng,
-            establishmentRadius: currentSession.establishmentRadius,
-            scheduleId: currentSession.scheduleId,
-            scheduleName: currentSession.scheduleName,
-            scheduleCategory: currentSession.scheduleCategory,
-            weeklyHours: currentSession.weeklyHours,
-            scheduleDayOverrides: currentSession.scheduleDayOverrides,
-            activeMissions: currentSession.activeMissions,
-            workingDays: currentSession.workingDays,
-            morningStart: currentSession.morningStart,
-            morningEnd: currentSession.morningEnd,
-            lunchStart: currentSession.lunchStart,
-            lunchEnd: currentSession.lunchEnd,
-            afternoonStart: currentSession.afternoonStart,
-            afternoonEnd: currentSession.afternoonEnd,
-            toleranceMinutes: currentSession.toleranceMinutes,
+            establishmentLat: targetSession.establishmentLat,
+            establishmentLng: targetSession.establishmentLng,
+            establishmentRadius: targetSession.establishmentRadius,
+            scheduleId: targetSession.scheduleId,
+            scheduleName: targetSession.scheduleName,
+            scheduleCategory: targetSession.scheduleCategory,
+            weeklyHours: targetSession.weeklyHours,
+            scheduleDayOverrides: targetSession.scheduleDayOverrides,
+            activeMissions: targetSession.activeMissions,
+            workingDays: targetSession.workingDays,
+            morningStart: targetSession.morningStart,
+            morningEnd: targetSession.morningEnd,
+            lunchStart: targetSession.lunchStart,
+            lunchEnd: targetSession.lunchEnd,
+            afternoonStart: targetSession.afternoonStart,
+            afternoonEnd: targetSession.afternoonEnd,
+            toleranceMinutes: targetSession.toleranceMinutes,
           );
-          await saveEmployeeSession(updated);
+          await _upsertMembershipOnly(updated);
         }
         return {"success": true, "message": "Signature faciale certifiée avec succès (Quota : ${currentUpdateCount + 1}/2)."};
       }
@@ -1181,59 +1411,176 @@ class OfflineSyncService {
 
   // ==================== STATISTIQUES CONSOLIDÉES ====================
 
-  Future<Map<String, dynamic>> getEmployeeStats(String userId, {EmployeeSession? session}) async {
-    final punches = await getRecentPunches(userId);
-    int totalPunches = punches.length;
-    int lateMinutes = 0;
-    int lateCount = 0;
-    double workedHoursMonth = 0.0;
-    double workedHoursWeek = 0.0;
+  Future<Map<String, dynamic>> getPeriodActivitySummary(
+    EmployeeSession session, {
+    required String period, // 'day' | 'week' | 'month' | 'year'
+    required DateTime anchorDate,
+  }) async {
+    final anchor = DateTime(anchorDate.year, anchorDate.month, anchorDate.day);
+    late final DateTime startLocal;
+    late final DateTime endLocal;
 
-    // Regrouper par jour (YYYY-MM-DD)
-    final Map<String, List<PunchModel>> dayPunches = {};
-    for (var p in punches) {
-      final localDate = p.recordedAtUtc.toLocal();
-      final dateKey = "${localDate.year}-${localDate.month.toString().padLeft(2, '0')}-${localDate.day.toString().padLeft(2, '0')}";
-      dayPunches.putIfAbsent(dateKey, () => []).add(p);
+    switch (period) {
+      case 'day':
+        startLocal = DateTime(anchor.year, anchor.month, anchor.day, 0, 0, 0);
+        endLocal = DateTime(anchor.year, anchor.month, anchor.day, 23, 59, 59);
+        break;
+      case 'week':
+        final monday = anchor.subtract(Duration(days: anchor.weekday - 1));
+        startLocal = DateTime(monday.year, monday.month, monday.day, 0, 0, 0);
+        final sunday = startLocal.add(const Duration(days: 6));
+        endLocal = DateTime(sunday.year, sunday.month, sunday.day, 23, 59, 59);
+        break;
+      case 'year':
+        startLocal = DateTime(anchor.year, 1, 1, 0, 0, 0);
+        endLocal = DateTime(anchor.year, 12, 31, 23, 59, 59);
+        break;
+      case 'month':
+      default:
+        startLocal = DateTime(anchor.year, anchor.month, 1, 0, 0, 0);
+        final lastDay = DateTime(anchor.year, anchor.month + 1, 0);
+        endLocal = DateTime(lastDay.year, lastDay.month, lastDay.day, 23, 59, 59);
+        break;
     }
 
-    final now = DateTime.now();
-    final currentMonthKey = "${now.year}-${now.month.toString().padLeft(2, '0')}";
+    // 1. Lire pointages locaux + synchroniser l'historique cloud de ce collaborateur sur la plage demandée
+    final localAll = await getRecentPunches(session.id, limit: 1000);
+    final merged = <PunchModel>[];
+    final seenKeys = <String>{};
 
-    dayPunches.forEach((dateKey, dayList) {
+    for (final p in localAll) {
+      final localDt = p.recordedAtUtc.toLocal();
+      if (localDt.isBefore(startLocal) || localDt.isAfter(endLocal)) continue;
+      final minuteBucket = p.recordedAtUtc.millisecondsSinceEpoch ~/ 60000;
+      final key = '${p.type.name}-$minuteBucket';
+      if (seenKeys.add(key)) {
+        merged.add(p);
+      }
+    }
+
+    try {
+      final startIso = Uri.encodeQueryComponent(startLocal.toUtc().toIso8601String());
+      final endIso = Uri.encodeQueryComponent(endLocal.toUtc().toIso8601String());
+      final cloudResp = await http
+          .get(
+            Uri.parse(
+              "$_supabaseUrl/rest/v1/pointage_logs?employee_id=eq.${session.id}&recorded_at_utc=gte.$startIso&recorded_at_utc=lte.$endIso&select=id,employee_id,establishment_id,punch_type,recorded_at_utc,latitude,longitude,accuracy_meters,distance_to_site_meters,is_mock_location,device_id,device_model,wifi_bssid&order=recorded_at_utc.desc&limit=500",
+            ),
+            headers: _headers,
+          )
+          .timeout(const Duration(seconds: 7));
+      if (cloudResp.statusCode == 200) {
+        final List<dynamic> cloudRows = jsonDecode(cloudResp.body);
+        for (final raw in cloudRows) {
+          if (raw is! Map) continue;
+          final recAt = DateTime.tryParse(raw['recorded_at_utc']?.toString() ?? '');
+          if (recAt == null) continue;
+          final ptRaw = (raw['punch_type']?.toString() ?? 'CHECK_IN').toUpperCase();
+          final pt = ptRaw == 'CHECK_OUT'
+              ? PunchType.checkOut
+              : ptRaw == 'BREAK_START'
+                  ? PunchType.breakStart
+                  : ptRaw == 'BREAK_END'
+                      ? PunchType.breakEnd
+                      : PunchType.checkIn;
+          final minuteBucket = recAt.toUtc().millisecondsSinceEpoch ~/ 60000;
+          final key = '${pt.name}-$minuteBucket';
+          if (!seenKeys.add(key)) continue;
+
+          merged.add(
+            PunchModel(
+              userId: session.id,
+              establishmentId: raw['establishment_id']?.toString() ?? session.establishmentId,
+              type: pt,
+              recordedAtUtc: recAt.toUtc(),
+              latitude: (raw['latitude'] as num?)?.toDouble() ?? session.effectiveLatToday,
+              longitude: (raw['longitude'] as num?)?.toDouble() ?? session.effectiveLngToday,
+              accuracyMeters: (raw['accuracy_meters'] as num?)?.toDouble() ?? 5.0,
+              distanceToSiteMeters: (raw['distance_to_site_meters'] as num?)?.toDouble() ?? 0.0,
+              isMockLocation: raw['is_mock_location'] == true,
+              deviceId: raw['device_id']?.toString() ?? (session.boundDeviceId ?? ''),
+              deviceModel: raw['device_model']?.toString() ?? (session.deviceModel ?? 'Smartphone'),
+              wifiBssid: raw['wifi_bssid']?.toString(),
+              syncStatus: SyncStatus.synced,
+            ),
+          );
+        }
+      }
+    } catch (_) {}
+
+    merged.sort((a, b) => b.recordedAtUtc.compareTo(a.recordedAtUtc));
+
+    final Map<String, List<PunchModel>> dayPunches = {};
+    for (final p in merged) {
+      final ld = p.recordedAtUtc.toLocal();
+      final dk = '${ld.year}-${ld.month.toString().padLeft(2, '0')}-${ld.day.toString().padLeft(2, '0')}';
+      dayPunches.putIfAbsent(dk, () => []).add(p);
+    }
+
+    final nowLocal = DateTime.now();
+    final todayKey = '${nowLocal.year}-${nowLocal.month.toString().padLeft(2, '0')}-${nowLocal.day.toString().padLeft(2, '0')}';
+
+    int workedMinutes = 0;
+    int expectedMinutes = 0;
+    int lateMinutes = 0;
+    int lateCount = 0;
+    int checkInDays = 0;
+    int expectedWorkDays = 0;
+
+    // Heures attendues sur la plage selon le planning réel (jusqu'à aujourd'hui si plage courante)
+    final todayMidnight = DateTime(nowLocal.year, nowLocal.month, nowLocal.day, 23, 59, 59);
+    DateTime cursor = DateTime(startLocal.year, startLocal.month, startLocal.day);
+    final capEnd = endLocal.isAfter(todayMidnight) && !startLocal.isAfter(todayMidnight) ? todayMidnight : endLocal;
+    while (!cursor.isAfter(DateTime(capEnd.year, capEnd.month, capEnd.day))) {
+      final eff = session.effectiveScheduleForDate(cursor);
+      if (eff.isWorkingDay) {
+        expectedWorkDays++;
+        if (!eff.isArrivalOnly && !eff.isDepartureOnly) {
+          final sMin = EmployeeSession.parseClockMinutes(eff.morningStart, 8 * 60);
+          final eMin = EmployeeSession.parseClockMinutes(eff.afternoonEnd, 17 * 60);
+          int bMin = 0;
+          if (eff.hasBreak) {
+            final ls = EmployeeSession.parseClockMinutes(eff.lunchStart, 12 * 60);
+            final le = EmployeeSession.parseClockMinutes(eff.lunchEnd, 13 * 60);
+            if (le > ls) bMin = le - ls;
+          }
+          final dayNet = eMin - sMin - bMin;
+          if (dayNet > 0) expectedMinutes += dayNet;
+        }
+      }
+      cursor = cursor.add(const Duration(days: 1));
+    }
+
+    dayPunches.forEach((dk, dayList) {
       dayList.sort((a, b) => a.recordedAtUtc.compareTo(b.recordedAtUtc));
+      final firstDate = dayList.first.recordedAtUtc.toLocal();
+      final eff = session.effectiveScheduleForDate(firstDate);
 
-      // Calcul des retards du jour
       final checkIns = dayList.where((p) => p.type == PunchType.checkIn).toList();
-      if (checkIns.isNotEmpty && session != null) {
-        final firstIn = checkIns.first.recordedAtUtc.toLocal();
-        if (session.workingDays.contains(firstIn.weekday)) {
-          final parts = session.morningStart.split(':');
-          final schedHour = int.tryParse(parts[0]) ?? 7;
-          final schedMin = int.tryParse(parts.length > 1 ? parts[1] : '30') ?? 30;
-          final schedTolerance = session.toleranceMinutes;
-
-          final scheduledStart = DateTime(firstIn.year, firstIn.month, firstIn.day, schedHour, schedMin);
-          final diff = firstIn.difference(scheduledStart).inMinutes;
-          if (diff > schedTolerance) {
-            lateMinutes += (diff - schedTolerance);
+      if (checkIns.isNotEmpty) {
+        checkInDays++;
+        if (eff.isWorkingDay && !eff.isDepartureOnly) {
+          final firstIn = checkIns.first.recordedAtUtc.toLocal();
+          final sMin = EmployeeSession.parseClockMinutes(eff.morningStart, 8 * 60);
+          final schedStart = DateTime(firstIn.year, firstIn.month, firstIn.day, sMin ~/ 60, sMin % 60);
+          final diff = firstIn.difference(schedStart).inMinutes;
+          if (diff > eff.toleranceMinutes) {
+            lateMinutes += (diff - eff.toleranceMinutes);
             lateCount++;
           }
         }
       }
 
-      // Calcul des heures travaillées
       DateTime? currentIn;
-      double dayHours = 0.0;
-
-      for (var p in dayList) {
+      int dayMins = 0;
+      for (final p in dayList) {
         switch (p.type) {
           case PunchType.checkIn:
             currentIn = p.recordedAtUtc.toLocal();
             break;
           case PunchType.breakStart:
             if (currentIn != null) {
-              dayHours += p.recordedAtUtc.toLocal().difference(currentIn).inMinutes / 60.0;
+              dayMins += p.recordedAtUtc.toLocal().difference(currentIn).inMinutes.clamp(0, 1440);
               currentIn = null;
             }
             break;
@@ -1242,34 +1589,72 @@ class OfflineSyncService {
             break;
           case PunchType.checkOut:
             if (currentIn != null) {
-              dayHours += p.recordedAtUtc.toLocal().difference(currentIn).inMinutes / 60.0;
+              dayMins += p.recordedAtUtc.toLocal().difference(currentIn).inMinutes.clamp(0, 1440);
               currentIn = null;
             }
             break;
         }
       }
-
-      if (currentIn != null && dateKey == "${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}") {
-        dayHours += now.difference(currentIn).inMinutes / 60.0;
+      if (currentIn != null && dk == todayKey) {
+        dayMins += nowLocal.difference(currentIn).inMinutes.clamp(0, 1440);
       }
-
-      if (dateKey.startsWith(currentMonthKey)) {
-        workedHoursMonth += dayHours;
-      }
+      workedMinutes += dayMins;
     });
 
-    workedHoursWeek = (workedHoursMonth > 40.0 ? 40.0 : workedHoursMonth);
-    double punctualityRate = totalPunches > 0
-        ? (lateCount == 0 ? 100.0 : ((totalPunches - lateCount) / totalPunches * 100.0))
-        : 100.0;
+    final pendingSyncCount = merged.where((p) => p.syncStatus == SyncStatus.pending).length;
+    final bool hasPunctualityData = checkInDays > 0;
+    final double? punctualityRate = hasPunctualityData
+        ? (((checkInDays - lateCount).clamp(0, checkInDays) / checkInDays) * 100.0).roundToDouble()
+        : null;
+
+    String fmtMin(int mins) {
+      final safe = mins < 0 ? 0 : mins;
+      final h = safe ~/ 60;
+      final m = safe % 60;
+      return '${h}h ${m.toString().padLeft(2, '0')}m';
+    }
 
     return {
-      'totalPunches': totalPunches,
-      'workedHoursMonth': "${workedHoursMonth.toStringAsFixed(1)}h",
-      'workedHoursWeek': "${workedHoursWeek.toStringAsFixed(1)}h",
+      'totalPunches': merged.length,
+      'workedMinutes': workedMinutes,
+      'expectedMinutes': expectedMinutes,
+      'workedFormatted': fmtMin(workedMinutes),
+      'expectedFormatted': fmtMin(expectedMinutes),
       'lateMinutes': lateMinutes,
       'lateCount': lateCount,
-      'punctualityRate': punctualityRate.clamp(0.0, 100.0).roundToDouble(),
+      'checkInDays': checkInDays,
+      'expectedWorkDays': expectedWorkDays,
+      'hasPunctualityData': hasPunctualityData,
+      'punctualityRate': punctualityRate,
+      'pendingSyncCount': pendingSyncCount,
+      'logs': merged,
+    };
+  }
+
+  Future<Map<String, dynamic>> getEmployeeStats(String userId, {EmployeeSession? session}) async {
+    if (session != null) {
+      final monthSummary = await getPeriodActivitySummary(session, period: 'month', anchorDate: DateTime.now());
+      final weekSummary = await getPeriodActivitySummary(session, period: 'week', anchorDate: DateTime.now());
+      return {
+        'totalPunches': monthSummary['totalPunches'],
+        'workedHoursMonth': monthSummary['workedFormatted'],
+        'workedHoursWeek': weekSummary['workedFormatted'],
+        'lateMinutes': monthSummary['lateMinutes'],
+        'lateCount': monthSummary['lateCount'],
+        'punctualityRate': monthSummary['punctualityRate'] ?? 100.0,
+        'hasPunctualityData': monthSummary['hasPunctualityData'],
+        'recentPunches': monthSummary['logs'],
+      };
+    }
+    final punches = await getRecentPunches(userId, limit: 200);
+    return {
+      'totalPunches': punches.length,
+      'workedHoursMonth': '0h 00m',
+      'workedHoursWeek': '0h 00m',
+      'lateMinutes': 0,
+      'lateCount': 0,
+      'punctualityRate': 100.0,
+      'hasPunctualityData': punches.isNotEmpty,
       'recentPunches': punches,
     };
   }
@@ -1519,14 +1904,23 @@ class OfflineSyncService {
   }
 
   Future<void> saveDeviceLock(String employeeId, String orgId) async {
+    await setMetaValue('device_locked_emp_org_$orgId', employeeId);
     await setMetaValue('device_locked_employee_id', employeeId);
     await setMetaValue('device_locked_org_id', orgId);
   }
 
-  Future<String?> getDeviceLockedEmployeeId() async {
+  Future<String?> getDeviceLockedEmployeeId([String? orgId]) async {
+    if (orgId != null && orgId.isNotEmpty) {
+      return await getMetaValue('device_locked_emp_org_$orgId');
+    }
+    final active = await getStoredEmployeeSession();
+    if (active != null) return active.id;
     return await getMetaValue('device_locked_employee_id');
   }
 
+  /// Garde-fou Anti-Multi-Compte STRICTEMENT SCOPÉ PAR ORGANISATION :
+  /// 1 smartphone = max 1 collaborateur dans une même entreprise, tout en permettant au même individu
+  /// de rejoindre et pointer dans plusieurs entreprises différentes depuis son propre téléphone.
   Future<void> _enforceSingleAccountDeviceGuard({
     required String targetEmployeeId,
     required String targetEmployeeName,
@@ -1534,48 +1928,84 @@ class OfflineSyncService {
     required String orgCode,
     required String deviceId,
   }) async {
-    final lockedEmpId = await getDeviceLockedEmployeeId();
-    if (lockedEmpId == null || lockedEmpId.isEmpty || lockedEmpId == targetEmployeeId) {
-      return;
-    }
-
-    // Vérifier dans Supabase si l'ancien profil est toujours scellé à ce téléphone
-    bool oldStillBoundToDevice = true;
-    try {
-      final checkResp = await http.get(
-        Uri.parse("$_supabaseUrl/rest/v1/pointage_employees?id=eq.$lockedEmpId&select=bound_device_id,is_active&limit=1"),
-        headers: _headers,
-      ).timeout(const Duration(seconds: 6));
-      if (checkResp.statusCode == 200) {
-        final rows = jsonDecode(checkResp.body) as List<dynamic>;
-        if (rows.isEmpty) {
-          oldStillBoundToDevice = false;
-        } else {
-          final bound = rows.first['bound_device_id']?.toString() ?? '';
-          final active = rows.first['is_active'] != false;
-          if (!active || bound != deviceId) {
-            oldStillBoundToDevice = false;
+    // 1. Vérification locale par organisation
+    final lockedEmpIdInSameOrg = await getMetaValue('device_locked_emp_org_$orgId');
+    if (lockedEmpIdInSameOrg != null &&
+        lockedEmpIdInSameOrg.isNotEmpty &&
+        lockedEmpIdInSameOrg != targetEmployeeId) {
+      bool oldStillBoundInOrg = true;
+      try {
+        final checkResp = await http
+            .get(
+              Uri.parse(
+                "$_supabaseUrl/rest/v1/pointage_employees?org_id=eq.$orgId&id=eq.$lockedEmpIdInSameOrg&select=bound_device_id,is_active&limit=1",
+              ),
+              headers: _headers,
+            )
+            .timeout(const Duration(seconds: 6));
+        if (checkResp.statusCode == 200) {
+          final rows = jsonDecode(checkResp.body) as List<dynamic>;
+          if (rows.isEmpty) {
+            oldStillBoundInOrg = false;
+          } else {
+            final bound = rows.first['bound_device_id']?.toString() ?? '';
+            final active = rows.first['is_active'] != false;
+            if (!active || bound != deviceId) {
+              oldStillBoundInOrg = false;
+            }
           }
         }
+      } catch (_) {
+        oldStillBoundInOrg = true;
       }
-    } catch (_) {
-      // Par sécurité hors-ligne, on maintient le verrou
-      oldStillBoundToDevice = true;
+
+      if (oldStillBoundInOrg) {
+        await reportFraudSuspicion(
+          orgId: orgId,
+          orgCode: orgCode,
+          employeeId: targetEmployeeId,
+          employeeName: targetEmployeeName,
+          reasonCode: 'MULTI_ACCOUNT_DEVICE_ATTEMPT',
+          deviceId: deviceId,
+          details: {'locked_employee_id': lockedEmpIdInSameOrg, 'scope': 'per_org_local'},
+        );
+        throw Exception(
+          "Ce téléphone est déjà lié à un autre profil dans cette organisation. Utilisez 'Aider un Collègue' ou demandez au Gérant de délier l'appareil.",
+        );
+      }
     }
 
-    if (oldStillBoundToDevice) {
-      await reportFraudSuspicion(
-        orgId: orgId,
-        orgCode: orgCode,
-        employeeId: targetEmployeeId,
-        employeeName: targetEmployeeName,
-        reasonCode: 'MULTI_ACCOUNT_DEVICE_ATTEMPT',
-        deviceId: deviceId,
-        details: {'locked_employee_id': lockedEmpId},
-      );
-      throw Exception(
-        "Appareil déjà verrouillé sur un autre collaborateur. Demandez au Gérant de délier l'appareil ou utilisez le bouton 'Aider un Collègue'.",
-      );
+    // 2. Vérification serveur dans la MÊME organisation (empêche le prêt de smartphone même après réinstallation)
+    try {
+      final encDev = Uri.encodeQueryComponent(deviceId);
+      final serverCheck = await http
+          .get(
+            Uri.parse(
+              "$_supabaseUrl/rest/v1/pointage_employees?org_id=eq.$orgId&bound_device_id=eq.$encDev&id=neq.$targetEmployeeId&is_active=eq.true&select=id,full_name&limit=1",
+            ),
+            headers: _headers,
+          )
+          .timeout(const Duration(seconds: 6));
+      if (serverCheck.statusCode == 200) {
+        final conflicts = jsonDecode(serverCheck.body) as List<dynamic>;
+        if (conflicts.isNotEmpty) {
+          final other = Map<String, dynamic>.from(conflicts.first as Map);
+          await reportFraudSuspicion(
+            orgId: orgId,
+            orgCode: orgCode,
+            employeeId: targetEmployeeId,
+            employeeName: targetEmployeeName,
+            reasonCode: 'MULTI_ACCOUNT_DEVICE_ATTEMPT',
+            deviceId: deviceId,
+            details: {'locked_employee_id': other['id'], 'locked_employee_name': other['full_name'], 'scope': 'per_org_server'},
+          );
+          throw Exception(
+            "Appareil déjà verrouillé sur un autre compte de cette entreprise (${other['full_name'] ?? 'collègue'}). Demandez au Gérant de délier cet appareil.",
+          );
+        }
+      }
+    } catch (e) {
+      if (e.toString().contains('verrouillé sur un autre compte')) rethrow;
     }
   }
 
